@@ -3113,6 +3113,49 @@ body.light-mode .bc-open-bar{background:#e8e8e8}
 body.light-mode .bc-open-bar-fill{background:#111}
 .bc-loading{text-align:center;padding:32px;font-size:13px;color:var(--grey);opacity:.6}
 
+/* ── Broadcast: recipient picker, format switch, preview ───────────────── */
+.bc-compose{--bc-out:cubic-bezier(.23,1,.32,1)}
+.bc-field-row{display:flex;align-items:center;gap:12px;margin-bottom:8px;flex-wrap:wrap}
+.bc-recip-summary{font-size:12px;color:var(--grey);font-variant-numeric:tabular-nums}
+.bc-recip-summary b{color:var(--white);font-weight:600}
+.bc-link-btn{margin-left:auto;background:none;border:1px solid var(--border);border-radius:20px;color:var(--grey);font:inherit;font-size:11px;padding:6px 13px;cursor:pointer;white-space:nowrap;transition:border-color .16s,color .16s,transform .16s var(--bc-out)}
+@media (hover:hover){.bc-link-btn:hover{border-color:var(--grey);color:var(--white)}}
+.bc-link-btn:active{transform:scale(.97)}
+.bc-link-btn:focus-visible,.bc-seg-btn:focus-visible{outline:2px solid var(--white);outline-offset:2px}
+.bc-collapse{display:grid;grid-template-rows:0fr;transition:grid-template-rows .24s var(--bc-out)}
+.bc-collapse.open{grid-template-rows:1fr}
+.bc-collapse-inner{min-height:0;overflow:hidden;visibility:hidden;transition:visibility 0s linear .24s}
+.bc-collapse.open>.bc-collapse-inner{visibility:visible;transition-delay:0s}
+.bc-recip-box{border:1px solid var(--border);border-radius:12px;background:var(--black);margin:2px 2px 4px}
+.bc-recip-tools{display:flex;gap:8px;padding:10px;border-bottom:1px solid var(--border);align-items:center;flex-wrap:wrap}
+.bc-recip-tools .bc-input{flex:1;min-width:160px;padding:8px 12px;font-size:13px}
+.bc-recip-list{max-height:280px;overflow:auto;overscroll-behavior:contain}
+.bc-recip-row{display:flex;align-items:center;gap:12px;padding:9px 14px;cursor:pointer;border-bottom:1px solid var(--border);transition:background-color .12s}
+.bc-recip-row:last-child{border-bottom:0}
+@media (hover:hover){.bc-recip-row:hover{background:rgba(245,245,245,.04)}body.light-mode .bc-recip-row:hover{background:rgba(0,0,0,.04)}}
+.bc-recip-row input{accent-color:var(--white);width:16px;height:16px;flex-shrink:0;margin:0;cursor:pointer}
+.bc-recip-id{min-width:0;flex:1}
+.bc-recip-name,.bc-recip-mail{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bc-recip-name{font-size:13px;color:var(--white)}
+.bc-recip-mail{font-size:11px;color:var(--grey)}
+.bc-recip-ev{font-size:10px;color:var(--grey);border:1px solid var(--border);border-radius:20px;padding:2px 8px;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex-shrink:0}
+@media(max-width:560px){.bc-recip-ev{display:none}}
+.bc-recip-empty{padding:28px 14px;text-align:center;color:var(--grey);font-size:12px}
+.bc-recip-foot{padding:8px 14px;font-size:11px;color:var(--grey);border-top:1px solid var(--border)}
+.bc-msg-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:7px}
+.bc-seg{position:relative;display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--border);border-radius:20px;padding:2px;background:var(--black)}
+.bc-seg-thumb{position:absolute;top:2px;bottom:2px;left:2px;width:calc(50% - 2px);border-radius:18px;background:var(--white);transition:transform .2s var(--bc-out)}
+.bc-seg[data-format="html"] .bc-seg-thumb{transform:translateX(100%)}
+.bc-seg-btn{position:relative;z-index:1;background:none;border:0;font:inherit;font-size:11px;font-weight:600;letter-spacing:.04em;padding:5px 14px;color:var(--grey);cursor:pointer;border-radius:18px;transition:color .2s}
+.bc-seg-btn.active{color:var(--black)}
+.bc-textarea.is-code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.55;min-height:220px;white-space:pre;overflow:auto;tab-size:2}
+.bc-check{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--grey);cursor:pointer;margin-top:10px}
+.bc-check input{accent-color:var(--white);width:15px;height:15px;margin:0}
+.bc-msg-actions{display:flex;margin-top:10px}
+.bc-preview-frame{border:1px solid var(--border);border-radius:12px;overflow:auto;max-height:460px;margin:10px 2px 0}
+.bc-preview-note{font-size:11px;color:var(--grey);margin:6px 2px 2px}
+@media (prefers-reduced-motion:reduce){.bc-collapse,.bc-collapse-inner,.bc-seg-thumb,.bc-link-btn,.bc-seg-btn{transition:none}}
+
 /* admin comments panel */
 .admin-comments-filters{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
 .admin-comment-filter-btn{padding:6px 14px;border-radius:20px;border:1px solid var(--border);background:transparent;color:var(--grey);font:inherit;font-size:12px;cursor:pointer;transition:all .18s}
@@ -6054,9 +6097,30 @@ KFS — KIIT Film Society"></textarea>
           </div>
           <div id="bc-event-picker" style="display:none;margin-top:-4px;margin-bottom:14px">
             <div class="bc-select-wrap">
-              <select class="bc-select" id="bc-event-select">
+              <select class="bc-select" id="bc-event-select" data-onchange="bcEventChanged()" aria-label="Event">
                 <option value="">Loading events…</option>
               </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="bc-field" id="bc-recipients-field">
+          <div class="bc-field-row">
+            <label class="bc-label" style="margin:0">Recipients</label>
+            <span class="bc-recip-summary" id="bc-recip-summary" aria-live="polite">—</span>
+            <button type="button" class="bc-link-btn" id="bc-recip-toggle" data-action="bcToggleRecipPanel" aria-expanded="false" aria-controls="bc-recip-panel">Choose people</button>
+          </div>
+          <div class="bc-collapse" id="bc-recip-panel">
+            <div class="bc-collapse-inner">
+              <div class="bc-recip-box">
+                <div class="bc-recip-tools">
+                  <input class="bc-input" id="bc-recip-search" type="search" placeholder="Search name, email or event" autocomplete="off" data-oninput="bcFilterRecipients(this.value)" aria-label="Search recipients">
+                  <button type="button" class="bc-link-btn" id="bc-sel-all" data-action="bcSelectVisible" data-args='[true]' style="margin-left:0">Select all</button>
+                  <button type="button" class="bc-link-btn" id="bc-sel-none" data-action="bcSelectVisible" data-args='[false]' style="margin-left:0">Clear</button>
+                </div>
+                <div class="bc-recip-list" id="bc-recip-list"><div class="bc-recip-empty">Loading…</div></div>
+                <div class="bc-recip-foot" id="bc-recip-foot">Each email address appears once, even if it registered for several events.</div>
+              </div>
             </div>
           </div>
         </div>
@@ -6067,14 +6131,34 @@ KFS — KIIT Film Society"></textarea>
         </div>
 
         <div class="bc-field">
-          <label class="bc-label">Message</label>
-          <textarea class="bc-textarea" id="bc-body" placeholder="Write your message here. Plain text — links and basic formatting are supported."></textarea>
+          <div class="bc-msg-head">
+            <label class="bc-label" for="bc-body" style="margin:0">Message</label>
+            <div class="bc-seg" id="bc-seg" data-format="text" role="tablist" aria-label="Message format">
+              <span class="bc-seg-thumb" aria-hidden="true"></span>
+              <button type="button" role="tab" class="bc-seg-btn active" id="bc-seg-text" aria-selected="true" data-action="bcSetFormat" data-args='["text"]'>Plain text</button>
+              <button type="button" role="tab" class="bc-seg-btn" id="bc-seg-html" aria-selected="false" data-action="bcSetFormat" data-args='["html"]'>HTML</button>
+            </div>
+          </div>
+          <textarea class="bc-textarea" id="bc-body" data-oninput="bcBodyInput()" placeholder="Write your message here. Plain text — line breaks are kept."></textarea>
+          <label class="bc-check" id="bc-html-opts" style="display:none">
+            <input type="checkbox" id="bc-wrap-template" data-onchange="bcBodyInput()">
+            Wrap in KFS email template (header + footer)
+          </label>
+          <div class="bc-msg-actions">
+            <button type="button" class="bc-link-btn" id="bc-preview-toggle" data-action="bcTogglePreview" aria-expanded="false" aria-controls="bc-preview-pane" style="margin-left:0">Preview email</button>
+          </div>
+          <div class="bc-collapse" id="bc-preview-pane">
+            <div class="bc-collapse-inner">
+              <div class="bc-preview-frame"><div id="bc-preview-host"></div></div>
+              <div class="bc-preview-note">Approximate preview. Remote images may not show here but will appear in the sent email.</div>
+            </div>
+          </div>
         </div>
 
         <div class="bc-preview-row" id="bc-preview-row">
           <div>
             <div class="bc-preview-count" id="bc-recipient-count">—</div>
-            <div class="bc-preview-label">estimated recipients</div>
+            <div class="bc-preview-label" id="bc-recipient-label">selected recipients</div>
           </div>
           <button data-action="previewBroadcastRecipients" class="bc-preview-btn">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
