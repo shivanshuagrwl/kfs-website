@@ -5393,6 +5393,7 @@ body.light-mode .psw-comment-gate a{color:#111}
           .pg-stat{font-size:11.5px;font-variant-numeric:tabular-nums;color:var(--white);opacity:.8;margin-top:4px}
           #pg-kfs-fields{transition:opacity .2s}
           #pg-kfs-fields.is-dim{opacity:.55}
+          .pg-active:not([hidden]){display:flex;align-items:center;gap:12px;flex-wrap:wrap}
           @media (max-width:640px){.pg-choices{grid-template-columns:1fr}}
           @media (prefers-reduced-motion:reduce){.pg-card,#pg-kfs-fields{transition:none}.pg-card:active{transform:none}}
         </style>
@@ -5410,16 +5411,30 @@ body.light-mode .psw-comment-gate a{color:#111}
             <span class="pg-stat" id="pg-kfs-status">Checking…</span>
           </label>
         </div>
-        <div class="settings-grid" id="pg-kfs-fields">
-          <div class="form-group">
-            <label for="pg-kfs-url">KFS Pay server URL</label>
-            <input type="url" id="pg-kfs-url" placeholder="https://pay.kiitfilmsociety.in" style="border-radius:10px" autocomplete="off" spellcheck="false">
-            <p style="font-size:11px;color:var(--grey);margin-top:6px">Must be https://. Never shown to visitors.</p>
+        <div id="pg-kfs-fields">
+          <div id="pg-setup" hidden>
+            <p class="settings-section-title" style="font-size:14px;margin-top:6px">Activate KFS Pay</p>
+            <p class="settings-section-desc">KFS Pay runs inside this website. Enter where the money should go. This is saved encrypted in the database, never in code, env or GitHub, and you can change it later.</p>
+            <div class="settings-grid">
+              <div class="form-group">
+                <label for="pg-s-name">Display name</label>
+                <input type="text" id="pg-s-name" maxlength="60" placeholder="KIIT Film Society" style="border-radius:10px" autocomplete="off">
+              </div>
+              <div class="form-group">
+                <label for="pg-s-upi">UPI ID</label>
+                <input type="text" id="pg-s-upi" placeholder="kfs@okhdfc" style="border-radius:10px;font-family:ui-monospace,monospace" autocomplete="off" autocapitalize="off" spellcheck="false">
+              </div>
+            </div>
+            <button data-action="activatePaymentGateway" class="btn btn-secondary" style="border-radius:10px;font-size:12px;margin-bottom:18px">Activate KFS Pay</button>
           </div>
-          <div class="form-group">
-            <label for="pg-kfs-key">KFS Pay live API key</label>
-            <input type="password" id="pg-kfs-key" placeholder="upk_live_…" style="border-radius:10px" autocomplete="new-password" spellcheck="false">
-            <p style="font-size:11px;color:var(--grey);margin-top:6px">Stored server-side only. Leave blank to keep the saved key.</p>
+          <div id="pg-keybox" hidden style="border:1px solid var(--border);border-radius:14px;padding:14px 16px;margin:0 0 18px">
+            <p style="font-size:12px;margin:0 0 8px"><strong>Your KFS Pay API key.</strong> Shown only once. Copy it now if you want to open the KFS Pay dashboard (to tap “Received”, make payment forms, export orders). The website already has its own copy saved encrypted.</p>
+            <code id="pg-newkey" style="display:block;word-break:break-all;font-size:12px;padding:10px 12px;border-radius:10px;background:rgba(255,255,255,.06);user-select:all"></code>
+            <button data-action="copyPaymentKey" class="btn btn-secondary" style="border-radius:10px;font-size:12px;margin-top:10px">Copy key</button>
+          </div>
+          <div id="pg-active" hidden class="pg-active" style="align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 18px">
+            <a href="/kfspay/dashboard" target="_blank" rel="noopener" class="btn btn-secondary" style="border-radius:10px;font-size:12px;text-decoration:none">Open KFS Pay dashboard</a>
+            <button data-action="rotatePaymentKey" class="btn btn-secondary" style="border-radius:10px;font-size:12px">Generate new key</button>
           </div>
         </div>
         <div id="pg-merchant" hidden>
@@ -5439,7 +5454,7 @@ body.light-mode .psw-comment-gate a{color:#111}
         </div>
         <div style="display:flex;align-items:center;gap:12px;margin-top:4px;flex-wrap:wrap">
           <button data-action="savePaymentGateway" class="btn btn-primary" style="border-radius:10px">Save Gateway</button>
-          <button data-action="testPaymentGateway" class="btn btn-secondary" style="border-radius:10px;font-size:12px">Test KFS Pay Connection</button>
+          <button data-action="testPaymentGateway" class="btn btn-secondary" style="border-radius:10px;font-size:12px">Test KFS Pay</button>
           <p id="pg-msg" role="status" aria-live="polite" style="font-size:12px;color:var(--grey);margin:0"></p>
         </div>
         </div>
