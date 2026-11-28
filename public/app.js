@@ -3708,7 +3708,7 @@ async function loadAdminData(name) {
   else if (name==='wrapped') { loadWrappedAdminSection(); }
   else if (name==='collaborate') { loadAdminCollaborate(); }
   else if (name==='comments') { loadAdminComments(); }
-  else if (name==='broadcast') { loadBroadcastHistory(); previewBroadcastRecipients(); }
+  else if (name==='broadcast') { loadBroadcastHistory(); loadBcEvents(); previewBroadcastRecipients(); }
   else if (name==='member-portal') { loadMemberAccounts(); }
   else if (name==='member-profile-changes') { loadMemberProfileChanges('pending'); }
   else if (name==='member-movie-submissions') { loadMemberMovieSubmissions('pending'); }
@@ -14285,70 +14285,208 @@ async function submitKfsReply() {
 // BROADCAST — ADMIN
 // ══════════════════════════════════════════════════════════
 let _bcAudienceType = 'all_registrants';
+let _bcFormat = 'text';
+let _bcRecipients = [];          // unique people: [{email,name,events[],_i,_hay}]
+let _bcSelected = new Set();     // emails currently ticked
+let _bcQuery = '';
+let _bcLoadSeq = 0;
+let _bcLoadedKey = null;
+let _bcLoading = false;
+let _bcSending = false;
+let _bcPreviewTimer = null;
+const BC_RENDER_CAP = 300;
+
+const BC_SEND_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>';
+
+function _bcEventId() {
+  return _bcAudienceType === 'event' ? (document.getElementById('bc-event-select')?.value || null) : null;
+}
 
 function selectBcAudience(type) {
   _bcAudienceType = type;
   document.getElementById('bc-aud-all').classList.toggle('selected', type === 'all_registrants');
   document.getElementById('bc-aud-event').classList.toggle('selected', type === 'event');
   document.getElementById('bc-event-picker').style.display = type === 'event' ? 'block' : 'none';
-  document.getElementById('bc-recipient-count').textContent = '—';
+  if (type === 'event') loadBcEvents();
+  previewBroadcastRecipients();
 }
+
+function bcEventChanged() { previewBroadcastRecipients(); }
 
 async function loadBcEvents() {
   const sel = document.getElementById('bc-event-select');
   if (!sel) return;
+  if (!adminToken) { document.addEventListener('adminTokenReady', loadBcEvents, { once: true }); return; }
+  const keep = sel.value;
   try {
     const events = await apiFetch('/api/admin/broadcast/events-with-registrants');
-    if (!events || !events.length) {
+    if (!Array.isArray(events)) throw new Error('bad response');
+    if (!events.length) {
       sel.innerHTML = '<option value="">No events with registrants yet</option>';
       return;
     }
-    sel.innerHTML = events.map(e =>
-      `<option value="${e.id}">${escHtml(e.title)}${e.event_date ? ' — ' + e.event_date : ''}</option>`
+    sel.innerHTML = '<option value="">Select an event…</option>' + events.map(e =>
+      `<option value="${escHtml(String(e.id))}">${escHtml(e.title)}${e.event_date ? ' — ' + escHtml(String(e.event_date)) : ''}</option>`
     ).join('');
-  } catch(e) {}
+    if (keep && events.some(e => String(e.id) === keep)) sel.value = keep;
+  } catch (e) {
+    sel.innerHTML = '<option value="">Couldn’t load events — reopen Broadcast to retry</option>';
+  }
 }
 
+// ── Recipients ───────────────────────────────────────────
 async function previewBroadcastRecipients() {
-  if (!adminToken) return; // token not yet hydrated — skip
-  const countEl = document.getElementById('bc-recipient-count');
-  countEl.textContent = '…';
-  const eventId = _bcAudienceType === 'event' ? (document.getElementById('bc-event-select')?.value || null) : null;
-  try {
-    const res = await apiFetch('/api/admin/broadcast/preview', 'POST', { audience_type: _bcAudienceType, event_id: eventId });
-    countEl.textContent = res?.count ?? '—';
-  } catch(e) {
-    countEl.textContent = '—';
+  if (!adminToken) { document.addEventListener('adminTokenReady', previewBroadcastRecipients, { once: true }); return; }
+  const seq = ++_bcLoadSeq;
+  const eventId = _bcEventId();
+  const key = _bcAudienceType + ':' + (eventId || '');
+
+  if (_bcAudienceType === 'event' && !eventId) {
+    _bcRecipients = []; _bcSelected = new Set(); _bcLoadedKey = key; _bcLoading = false;
+    bcRenderRecipients(); bcUpdateSummary();
+    return;
   }
+  _bcLoading = true; bcUpdateSummary();
+  try {
+    const res = await apiFetch('/api/admin/broadcast/recipients', 'POST', { audience_type: _bcAudienceType, event_id: eventId });
+    if (seq !== _bcLoadSeq) return; // a newer request superseded this one
+    if (!res || !Array.isArray(res.recipients)) throw new Error('bad response');
+    const prev = _bcSelected, sameList = key === _bcLoadedKey;
+    const prevEmails = new Set(_bcRecipients.map(r => r.email));
+    _bcRecipients = res.recipients.map((r, i) => ({
+      email: r.email, name: r.name || '', events: r.events || [], _i: i,
+      _hay: ((r.name || '') + ' ' + r.email + ' ' + (r.events || []).join(' ')).toLowerCase()
+    }));
+    // same audience refreshed → keep the person's ticks (new people start ticked); new audience → everyone ticked
+    _bcSelected = new Set(_bcRecipients.filter(r => !sameList || prev.has(r.email) || !prevEmails.has(r.email)).map(r => r.email));
+    _bcLoadedKey = key;
+  } catch (e) {
+    if (seq !== _bcLoadSeq) return;
+    _bcRecipients = []; _bcSelected = new Set();
+    const list = document.getElementById('bc-recip-list');
+    if (list) list.innerHTML = '<div class="bc-recip-empty">Couldn’t load recipients. Press “Check count” to retry.</div>';
+    _bcLoading = false; bcUpdateSummary();
+    return;
+  }
+  _bcLoading = false;
+  bcRenderRecipients(); bcUpdateSummary();
 }
 
-async function sendBroadcast() {
-  const subject = (document.getElementById('bc-subject').value || '').trim();
-  const bodyText = (document.getElementById('bc-body').value || '').trim();
-  const msgEl = document.getElementById('bc-send-msg');
-  const btn = document.getElementById('bc-send-btn');
+function bcMatches() {
+  const q = _bcQuery.trim().toLowerCase();
+  return q ? _bcRecipients.filter(r => r._hay.includes(q)) : _bcRecipients;
+}
 
-  msgEl.style.display = 'none';
-  if (!subject) { showBcMsg('Subject is required.', 'error'); return; }
-  if (!bodyText) { showBcMsg('Message body is required.', 'error'); return; }
-
-  const recipientCount = parseInt(document.getElementById('bc-recipient-count').textContent) || 0;
-  if (!recipientCount) {
-    const go = confirm('Recipient count not checked — send anyway?');
-    if (!go) return;
+function bcRenderRecipients() {
+  const list = document.getElementById('bc-recip-list');
+  const foot = document.getElementById('bc-recip-foot');
+  if (!list) return;
+  const matches = bcMatches();
+  if (!_bcRecipients.length) {
+    list.innerHTML = `<div class="bc-recip-empty">${_bcAudienceType === 'event' && !_bcEventId() ? 'Choose an event to see its registrants.' : 'No registrants found.'}</div>`;
+  } else if (!matches.length) {
+    list.innerHTML = '<div class="bc-recip-empty">No one matches that search.</div>';
   } else {
-    const go = confirm(`Send to ${recipientCount} recipient${recipientCount !== 1 ? 's' : ''}?`);
-    if (!go) return;
+    list.innerHTML = matches.slice(0, BC_RENDER_CAP).map(r => {
+      const ev = r.events.length ? `<span class="bc-recip-ev">${escHtml(r.events[0])}${r.events.length > 1 ? ' +' + (r.events.length - 1) : ''}</span>` : '';
+      return `<label class="bc-recip-row"><input type="checkbox" data-onchange="bcToggleRecipient(${r._i})" ${_bcSelected.has(r.email) ? 'checked' : ''}>` +
+        `<span class="bc-recip-id"><span class="bc-recip-name">${escHtml(r.name || r.email)}</span>${r.name ? `<span class="bc-recip-mail">${escHtml(r.email)}</span>` : ''}</span>${ev}</label>`;
+    }).join('');
   }
+  if (foot) {
+    foot.textContent = matches.length > BC_RENDER_CAP
+      ? `Showing ${BC_RENDER_CAP} of ${matches.length} — search to narrow the list.`
+      : 'Each email address appears once, even if it registered for several events.';
+  }
+  const all = document.getElementById('bc-sel-all');
+  if (all) all.textContent = _bcQuery.trim() ? 'Select matches' : 'Select all';
+}
 
-  btn.disabled = true;
-  btn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg> Sending…';
+function bcUpdateSummary() {
+  const total = _bcRecipients.length, sel = _bcSelected.size;
+  const sumEl = document.getElementById('bc-recip-summary');
+  const countEl = document.getElementById('bc-recipient-count');
+  if (_bcLoading) {
+    if (sumEl) sumEl.textContent = 'Loading…';
+    if (countEl) countEl.textContent = '…';
+    return;
+  }
+  if (sumEl) sumEl.innerHTML = total ? `<b>${sel}</b> of ${total} selected` : (_bcAudienceType === 'event' && !_bcEventId() ? 'Pick an event' : 'No recipients');
+  if (countEl) countEl.textContent = String(sel);
+}
 
-  const eventId = _bcAudienceType === 'event' ? (document.getElementById('bc-event-select')?.value || null) : null;
+function bcToggleRecipient(i) {
+  const r = _bcRecipients[i];
+  if (!r) return;
+  if (_bcSelected.has(r.email)) _bcSelected.delete(r.email); else _bcSelected.add(r.email);
+  bcUpdateSummary();
+}
 
-  // Build minimal HTML from plain text
-  const bodyHtml = `<!DOCTYPE html>
-<!-- KFS Frontend v1.17.9 — SRI attributes added for CDN scripts, unsafe-inline removed --><html><body style="margin:0;padding:0;background:#0a0a0a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif">
+function bcSelectVisible(on) {
+  for (const r of bcMatches()) { if (on) _bcSelected.add(r.email); else _bcSelected.delete(r.email); }
+  document.querySelectorAll('#bc-recip-list input[type=checkbox]').forEach(cb => { cb.checked = !!on; });
+  bcUpdateSummary();
+}
+
+function bcFilterRecipients(v) {
+  _bcQuery = v || '';
+  bcRenderRecipients();
+}
+
+function bcToggleRecipPanel() {
+  const panel = document.getElementById('bc-recip-panel');
+  const btn = document.getElementById('bc-recip-toggle');
+  const open = panel.classList.toggle('open');
+  btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  btn.textContent = open ? 'Done' : 'Choose people';
+}
+
+// ── Message format + preview ─────────────────────────────
+function bcSetFormat(fmt) {
+  _bcFormat = fmt === 'html' ? 'html' : 'text';
+  const isHtml = _bcFormat === 'html';
+  document.getElementById('bc-seg').dataset.format = _bcFormat;
+  [['bc-seg-text', !isHtml], ['bc-seg-html', isHtml]].forEach(([id, on]) => {
+    const b = document.getElementById(id);
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  const ta = document.getElementById('bc-body');
+  ta.classList.toggle('is-code', isHtml);
+  ta.placeholder = isHtml
+    ? '<h1>Hello!</h1>\n<p>Paste or write your HTML email here. Use inline styles for best results in email apps.</p>'
+    : 'Write your message here. Plain text — line breaks are kept.';
+  document.getElementById('bc-html-opts').style.display = isHtml ? 'flex' : 'none';
+  bcBodyInput();
+}
+
+function bcBodyInput() {
+  if (!document.getElementById('bc-preview-pane')?.classList.contains('open')) return;
+  clearTimeout(_bcPreviewTimer);
+  _bcPreviewTimer = setTimeout(bcRenderPreview, 250);
+}
+
+function bcTogglePreview() {
+  const pane = document.getElementById('bc-preview-pane');
+  const btn = document.getElementById('bc-preview-toggle');
+  const open = pane.classList.toggle('open');
+  btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  btn.textContent = open ? 'Hide preview' : 'Preview email';
+  if (open) bcRenderPreview();
+}
+
+function bcHtmlToText(html) {
+  const t = String(html || '')
+    .replace(/<(style|script)[\s\S]*?<\/\1>/gi, '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|tr|li|h[1-6])>/gi, '\n');
+  const d = new DOMParser().parseFromString(t, 'text/html');
+  return (d.body.textContent || '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function bcTemplate(innerHtml) {
+  return `<!DOCTYPE html>
+<html><body style="margin:0;padding:0;background:#0a0a0a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif">
 <table width="100%" cellpadding="0" cellspacing="0" style="background:#0a0a0a;padding:40px 20px">
 <tr><td align="center">
 <table width="560" cellpadding="0" cellspacing="0" style="background:#111;border-radius:16px;border:1px solid #1e1e1e;overflow:hidden;max-width:560px">
@@ -14356,30 +14494,97 @@ async function sendBroadcast() {
     <span style="font-size:18px;font-weight:700;color:#f5f5f5;letter-spacing:-.02em">KFS — KIIT Film Society</span>
   </td></tr>
   <tr><td style="padding:32px 36px">
-    <div style="font-size:15px;line-height:1.7;color:#aaa;white-space:pre-line">${bodyText.replace(/</g,'&lt;').replace(/>/g,'&gt;').split('\n').join('<br>')}</div>
+    ${innerHtml}
   </td></tr>
   <tr><td style="padding:20px 36px 28px;border-top:1px solid #1e1e1e">
     <p style="font-size:12px;color:#444;margin:0">This message was sent by KFS — KIIT Film Society. <a href="https://kiitfilmsociety.in" style="color:#666;text-decoration:none">kiitfilmsociety.in</a></p>
   </td></tr>
 </table>
 </td></tr></table></body></html>`;
+}
+
+// Builds the final email { html, text, hasContent } from the composer
+function bcBuildContent() {
+  const raw = (document.getElementById('bc-body').value || '').trim();
+  if (_bcFormat === 'html') {
+    let html;
+    if (document.getElementById('bc-wrap-template')?.checked) {
+      html = bcTemplate(`<div style="font-size:15px;line-height:1.7;color:#aaa">${raw}</div>`);
+    } else if (/<html[\s>]/i.test(raw)) {
+      html = raw;
+    } else {
+      html = '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body>' + raw + '</body></html>';
+    }
+    const text = bcHtmlToText(raw);
+    return { html, text, hasContent: !!text || /<img\b/i.test(raw) };
+  }
+  const safe = raw.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\r?\n/g, '<br>');
+  return { html: bcTemplate(`<div style="font-size:15px;line-height:1.7;color:#aaa">${safe}</div>`), text: raw, hasContent: !!raw };
+}
+
+// Preview lives in a shadow root (email CSS can't leak into the admin UI) and is sanitised first
+function bcRenderPreview() {
+  const host = document.getElementById('bc-preview-host');
+  if (!host) return;
+  const root = host.shadowRoot || host.attachShadow({ mode: 'open' });
+  const { html, hasContent } = bcBuildContent();
+  const doc = new DOMParser().parseFromString(hasContent ? html : '<p style="color:#888;padding:24px;margin:0;font:13px sans-serif">Nothing to preview yet.</p>', 'text/html');
+  let css = '';
+  doc.querySelectorAll('style').forEach(st => { css += st.textContent + '\n'; st.remove(); });
+  css = css.replace(/@import[^;]*;/gi, '').replace(/(^|[\s,}])body(?=[\s,{])/gi, '$1.kfs-prev');
+  const bodyStyle = doc.body.getAttribute('style') || '';
+  doc.querySelectorAll('script,iframe,object,embed,form').forEach(n => n.remove());
+  const clean = (typeof DOMPurify !== 'undefined') ? DOMPurify.sanitize(doc.body.innerHTML) : escHtml(doc.body.textContent || '');
+  const style = document.createElement('style');
+  style.textContent = ':host{display:block}.kfs-prev{background:#fff;color:#111;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;word-break:break-word}.kfs-prev img{max-width:100%;height:auto}\n' + css;
+  const wrap = document.createElement('div');
+  wrap.className = 'kfs-prev';
+  if (bodyStyle) wrap.setAttribute('style', bodyStyle);
+  wrap.innerHTML = clean;
+  root.replaceChildren(style, wrap);
+}
+
+async function sendBroadcast() {
+  if (_bcSending) return;
+  const subject = (document.getElementById('bc-subject').value || '').trim();
+  const msgEl = document.getElementById('bc-send-msg');
+  const btn = document.getElementById('bc-send-btn');
+
+  msgEl.style.display = 'none';
+  const eventId = _bcEventId();
+  if (_bcAudienceType === 'event' && !eventId) { showBcMsg('Choose an event first.', 'error'); return; }
+  if (!subject) { showBcMsg('Subject is required.', 'error'); return; }
+  const content = bcBuildContent();
+  if (!content.hasContent) { showBcMsg('Message body is required.', 'error'); return; }
+
+  const selected = _bcRecipients.filter(r => _bcSelected.has(r.email)).map(r => r.email);
+  if (!selected.length) { showBcMsg('Select at least one recipient.', 'error'); return; }
+  if (!confirm(`Send to ${selected.length} recipient${selected.length !== 1 ? 's' : ''}? Each address receives it once.`)) return;
+
+  _bcSending = true;
+  btn.disabled = true;
+  btn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg> Sending…';
 
   try {
-    const res = await apiFetch('/api/admin/broadcast/send', 'POST', { subject, body_html: bodyHtml, body_text: bodyText, audience_type: _bcAudienceType, event_id: eventId });
+    const res = await apiFetch('/api/admin/broadcast/send', 'POST', {
+      subject, body_html: content.html, body_text: content.text,
+      audience_type: _bcAudienceType, event_id: eventId, selected_emails: selected
+    });
     if (res && res.success) {
       showBcMsg(`Sent to ${res.sent} recipient${res.sent !== 1 ? 's' : ''}${res.failed ? ` (${res.failed} failed)` : ''}.`, 'success');
       document.getElementById('bc-subject').value = '';
       document.getElementById('bc-body').value = '';
-      document.getElementById('bc-recipient-count').textContent = '—';
+      bcBodyInput();
       loadBroadcastHistory();
     } else {
       showBcMsg(res?.error || 'Send failed.', 'error');
     }
-  } catch(e) {
+  } catch (e) {
     showBcMsg('Network error. Please try again.', 'error');
   } finally {
+    _bcSending = false;
     btn.disabled = false;
-    btn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg> Send Broadcast';
+    btn.innerHTML = BC_SEND_ICON + ' Send Broadcast';
   }
 }
 
