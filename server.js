@@ -12473,58 +12473,116 @@ function hashEmail(email) {
     .digest("hex");
 }
 
-// Helper: collect unique recipient emails for a broadcast
-async function collectRecipients(audienceType, eventId) {
-  const emails = new Set();
+// Canonical identity used ONLY for de-duplication. Gmail ignores dots and +tags,
+// so a.b+kfs@gmail.com and ab@gmail.com are the same inbox → mail goes out once.
+function canonEmail(email) {
+  const e = String(email || "").trim().toLowerCase();
+  const at = e.lastIndexOf("@");
+  if (at < 1) return e;
+  let local = e.slice(0, at);
+  let domain = e.slice(at + 1);
+  if (domain === "googlemail.com") domain = "gmail.com";
+  if (domain === "gmail.com") local = local.split("+")[0].replace(/\./g, "");
+  return local + "@" + domain;
+}
 
-  if (audienceType === "all_registrants" || !eventId) {
-    // All form_responses across all events — extract email answers
-    const { data: allResponses } = await supabase
+// Supabase returns max 1000 rows per request — page through everything.
+async function bcFetchAll(build) {
+  const PAGE = 1000;
+  const out = [];
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await build().range(from, from + PAGE - 1);
+    if (error) throw new Error(error.message);
+    out.push(...(data || []));
+    if (!data || data.length < PAGE) break;
+  }
+  return out;
+}
+
+// Helper: collect UNIQUE recipients (with name + events) for a broadcast.
+// - "event" audience with no event chosen → nobody (never falls back to everyone)
+// - same inbox registered for several events / several times → one entry
+async function collectRecipientsDetailed(audienceType, eventId) {
+  if (audienceType === "event" && !eventId) return [];
+  const scoped = audienceType !== "all_registrants" && !!eventId;
+  const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+  const rows = await bcFetchAll(() => {
+    const q = supabase
       .from("form_responses")
-      .select("answers, event_id");
+      .select("id,answers,event_id")
+      .order("id", { ascending: true });
+    return scoped ? q.eq("event_id", eventId) : q;
+  });
 
-    for (const row of allResponses || []) {
-      try {
-        const answers = JSON.parse(row.answers || "{}");
-        for (const val of Object.values(answers)) {
-          if (
-            typeof val === "string" &&
-            /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val.trim())
-          ) {
-            emails.add(val.trim().toLowerCase());
-            break; // one email per response
-          }
-        }
-      } catch {
-        /* skip malformed rows */
+  // Event titles + the "name" question of each event's form (best effort)
+  const eventIds = [...new Set(rows.map((r) => r.event_id).filter(Boolean))];
+  const titleById = new Map();
+  const nameQByEvent = new Map();
+  if (eventIds.length) {
+    try {
+      const { data: evs } = await supabase.from("events").select("id,title").in("id", eventIds);
+      (evs || []).forEach((e) => titleById.set(e.id, e.title));
+    } catch { /* titles are cosmetic */ }
+    try {
+      const { data: forms } = await supabase.from("event_forms").select("event_id,questions").in("event_id", eventIds);
+      for (const f of forms || []) {
+        const { sections } = parseFormSchema(f.questions);
+        const qs = [];
+        for (const sec of sections || []) for (const q of sec.questions || []) qs.push(q);
+        const nq = qs.find(
+          (q) => ["text", "textarea"].includes(q.type) && /\bname\b/i.test(q.label || "") && !/parent|guardian|friend|team|father|mother/i.test(q.label || ""),
+        );
+        if (nq) nameQByEvent.set(f.event_id, nq.id);
       }
-    }
-  } else {
-    // Event-specific: only responses for that event
-    const { data: responses } = await supabase
-      .from("form_responses")
-      .select("answers")
-      .eq("event_id", eventId);
-
-    for (const row of responses || []) {
-      try {
-        const answers = JSON.parse(row.answers || "{}");
-        for (const val of Object.values(answers)) {
-          if (
-            typeof val === "string" &&
-            /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val.trim())
-          ) {
-            emails.add(val.trim().toLowerCase());
-            break;
-          }
-        }
-      } catch {
-        /* skip */
-      }
-    }
+    } catch { /* names are cosmetic */ }
   }
 
-  return [...emails];
+  const people = new Map(); // canonical key -> { email, name, events:Set }
+  for (const row of rows) {
+    let answers;
+    try {
+      answers = typeof row.answers === "object" && row.answers ? row.answers : JSON.parse(row.answers || "{}");
+    } catch {
+      continue; // skip malformed rows
+    }
+    let email = null;
+    for (const val of Object.values(answers)) {
+      if (typeof val === "string" && EMAIL_RE.test(val.trim())) {
+        email = val.trim().toLowerCase();
+        break; // one email per response
+      }
+    }
+    if (!email) continue;
+    const key = canonEmail(email);
+    let p = people.get(key);
+    if (!p) { p = { email, name: "", events: new Set() }; people.set(key, p); }
+    if (!p.name) {
+      const nid = nameQByEvent.get(row.event_id);
+      const nv = nid ? String(answers[nid] ?? "").trim() : "";
+      if (nv && !EMAIL_RE.test(nv)) p.name = nv.slice(0, 80);
+    }
+    const t = titleById.get(row.event_id);
+    if (t) p.events.add(t);
+  }
+
+  return [...people.values()]
+    .map((p) => ({ email: p.email, name: p.name, events: [...p.events] }))
+    .sort((a, b) => (a.name || a.email).localeCompare(b.name || b.email));
+}
+
+// Helper: unique recipient emails only (used by count preview + send)
+async function collectRecipients(audienceType, eventId) {
+  return (await collectRecipientsDetailed(audienceType, eventId)).map((r) => r.email);
+}
+
+// One send at a time per admin (stops double-click / retry from mailing twice)
+const bcSendingAdmins = new Set();
+
+// Put the open-tracking pixel just before </body> when there is one
+function bcInjectPixel(html, pixel) {
+  const i = html.search(/<\/body\s*>/i);
+  return i === -1 ? html + "\n" + pixel : html.slice(0, i) + pixel + "\n" + html.slice(i);
 }
 
 // 1px open-tracking pixel endpoint
@@ -12551,6 +12609,27 @@ app.get("/api/track-open/:broadcastId/:recipientHash", async (req, res) => {
     .then(() => {})
     .catch(() => {}); // unique constraint violation = already opened, fine
 });
+
+// ADMIN: List unique recipients (name, email, events) so admin can pick people
+app.post(
+  "/api/admin/broadcast/recipients",
+  requireSection("broadcast"),
+  async (req, res) => {
+    try {
+      const { audience_type, event_id } = req.body || {};
+      if (!audience_type || typeof audience_type !== "string")
+        return res.status(400).json({ error: "audience_type required" });
+      const recipients = await collectRecipientsDetailed(
+        audience_type,
+        typeof event_id === "string" && event_id ? event_id : null,
+      );
+      res.json({ count: recipients.length, recipients });
+    } catch (e) {
+      console.error("[broadcast] recipients error:", e.message);
+      res.status(500).json({ error: "Internal server error" });
+    }
+  },
+);
 
 // ADMIN: Preview recipients count for a broadcast (before sending)
 app.post(
@@ -12605,9 +12684,11 @@ app.post(
   "/api/admin/broadcast/send",
   requireSection("broadcast"),
   async (req, res) => {
+    let bcLocked = false;
     try {
-      const { subject, body_html, body_text, audience_type, event_id } =
+      const { subject, body_html: rawHtml, body_text, audience_type, event_id, selected_emails } =
         req.body;
+      const body_html = typeof rawHtml === "string" ? rawHtml.replace(/<script[\s\S]*?<\/script\s*>/gi, "") : rawHtml;
 
       if (!subject || !subject.trim())
         return res.status(400).json({ error: "Subject is required." });
@@ -12616,12 +12697,35 @@ app.post(
       if (!audience_type)
         return res.status(400).json({ error: "Audience type is required." });
 
-      // Collect recipients
-      const emails = await collectRecipients(audience_type, event_id || null);
+      if (body_html.length > 400000)
+        return res.status(400).json({ error: "Email is too large (max ~400 KB of HTML)." });
+      if (audience_type === "event" && !event_id)
+        return res.status(400).json({ error: "Choose an event first." });
+
+      if (bcSendingAdmins.has(req.admin.id))
+        return res.status(429).json({ error: "A broadcast is already being sent. Please wait for it to finish." });
+      bcSendingAdmins.add(req.admin.id);
+      bcLocked = true;
+
+      // Collect recipients (unique per inbox)
+      const audience = await collectRecipientsDetailed(audience_type, event_id || null);
+      let emails = audience.map((r) => r.email);
+
+      // Admin hand-picked people: only addresses that really belong to this audience, each once
+      if (Array.isArray(selected_emails)) {
+        const allowed = new Map(audience.map((r) => [canonEmail(r.email), r.email]));
+        const seen = new Set();
+        emails = [];
+        for (const e of selected_emails) {
+          if (typeof e !== "string") continue;
+          const k = canonEmail(e);
+          if (allowed.has(k) && !seen.has(k)) { seen.add(k); emails.push(allowed.get(k)); }
+        }
+      }
       if (!emails.length) {
         return res
           .status(400)
-          .json({ error: "No recipients found for this audience." });
+          .json({ error: Array.isArray(selected_emails) ? "No recipients selected." : "No recipients found for this audience." });
       }
 
       // Fetch Brevo API key from settings
@@ -12673,17 +12777,12 @@ app.post(
       for (let i = 0; i < emails.length; i += BATCH) {
         const chunk = emails.slice(i, i + BATCH);
 
-        const toArr = chunk.map((email) => ({
-          email,
-          name: email.split("@")[0],
-        }));
-
         // Inject tracking pixel per recipient using messageVersions
         const messageVersions = chunk.map((email) => {
           const hash = hashEmail(email);
           const pixelUrl = `${BASE_URL}/api/track-open/${broadcastId}/${hash}`;
           const trackingPixel = `<img src="${pixelUrl}" width="1" height="1" style="display:none;border:0;outline:none" alt="" />`;
-          const personalHtml = body_html + "\n" + trackingPixel;
+          const personalHtml = bcInjectPixel(body_html, trackingPixel);
 
           return {
             to: [{ email, name: email.split("@")[0] }],
@@ -12701,7 +12800,6 @@ app.post(
             },
             body: JSON.stringify({
               sender: { name: fromName, email: "noreply@kiitfilmsociety.in" },
-              to: toArr,
               subject: subject.trim(),
               htmlContent: body_html, // fallback, overridden by messageVersions
               textContent: body_text || "",
@@ -12748,6 +12846,8 @@ app.post(
     } catch (e) {
       console.error("[broadcast] error:", e);
       res.status(500).json({ error: "Internal server error" });
+    } finally {
+      if (bcLocked) bcSendingAdmins.delete(req.admin.id);
     }
   },
 );
