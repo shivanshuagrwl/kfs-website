@@ -1,0 +1,288 @@
+/* KFS Pay checkout — a drop-in alternative to Razorpay Checkout.
+ *
+ * The server creates the order and later verifies it with the KFS Pay server;
+ * this file only shows the UPI QR, polls status and reports "paid" back to the
+ * page. Nothing here is trusted by the server.
+ *
+ *   const Checkout = kfsGatewayCtor(orderData);   // Razorpay, or KFS Pay when the
+ *   new Checkout({ handler, modal:{ondismiss} }).open();   // server says gateway === 'kfspay'
+ *
+ * Needs /kfspay-qr.js (vendored qrcode-generator, MIT) loaded first.
+ */
+(function () {
+  'use strict';
+
+  var POLL_MS = 3000;
+  var DONE_HOLD_MS = 1100;
+  var CLOSE_MS = 160;
+
+  /* ───────────────────────── gateway lookup ───────────────────────── */
+  var gwCache = null, gwAt = 0, gwName = 'Razorpay';
+  function gateway() {
+    if (gwCache && Date.now() - gwAt < 20000) return gwCache;
+    gwAt = Date.now();
+    gwCache = fetch('/api/payment-gateway', { cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : { gateway: 'razorpay' }; })
+      .then(function (j) { gwName = j.gateway === 'kfspay' ? 'KFS Pay' : 'Razorpay'; return j.gateway === 'kfspay' ? 'kfspay' : 'razorpay'; })
+      .catch(function () { return 'razorpay'; });
+    return gwCache;
+  }
+  function applyLabels() {
+    document.querySelectorAll('[data-gw-name]').forEach(function (el) { el.textContent = gwName; });
+    document.querySelectorAll('[data-gw-method]').forEach(function (el) {
+      el.textContent = gwName === 'KFS Pay' ? 'KFS Pay (UPI)' : 'Razorpay (UPI / Card / Net Banking)';
+    });
+    document.querySelectorAll('[data-gw-secure]').forEach(function (el) {
+      el.textContent = gwName === 'KFS Pay' ? 'UPI payments verified server-side' : 'PCI-DSS Level 1 secured by Razorpay';
+    });
+    var b = document.getElementById('don-submit-btn');
+    if (b && /^Donate with /.test(b.textContent)) b.textContent = 'Donate with ' + gwName;
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { gateway().then(applyLabels); });
+  else gateway().then(applyLabels);
+
+  /* ───────────────────────── styles ───────────────────────── */
+  var CSS = [
+    '.kp-overlay{--kp-out:cubic-bezier(.23,1,.32,1);position:fixed;inset:0;z-index:100000;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(0,0,0,.62);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);opacity:0;transition:opacity .18s ease-out}',
+    '.kp-overlay.is-in{opacity:1}',
+    '.kp-sheet{position:relative;width:100%;max-width:400px;max-height:calc(100dvh - 32px);overflow:auto;background:var(--card,#111);color:var(--white,#f5f5f5);border:1px solid var(--border,#1e1e1e);border-radius:20px;padding:26px 24px 22px;box-shadow:0 24px 70px rgba(0,0,0,.45);transform:translateY(10px) scale(.97);opacity:0;transition:transform .22s var(--kp-out),opacity .18s ease-out;outline:none}',
+    '.kp-overlay.is-in .kp-sheet{transform:none;opacity:1}',
+    '.kp-overlay.is-out{opacity:0;transition-duration:.16s}.kp-overlay.is-out .kp-sheet{transform:translateY(6px) scale(.98);opacity:0;transition-duration:.16s}',
+    '.kp-x{position:absolute;top:12px;right:12px;width:34px;height:34px;display:grid;place-items:center;border:0;border-radius:50%;background:transparent;color:var(--grey,#888);cursor:pointer;transition:background-color .15s,color .15s,transform .16s var(--kp-out)}',
+    '.kp-x:active{transform:scale(.92)}',
+    '@media (hover:hover){.kp-x:hover{background:rgba(128,128,128,.16);color:var(--white,#f5f5f5)}}',
+    '.kp-x:focus-visible,.kp-btn:focus-visible,.kp-more summary:focus-visible{outline:2px solid var(--white,#f5f5f5);outline-offset:2px}',
+    '.kp-eyebrow{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--grey,#888);font-weight:600;margin:0 0 6px}',
+    '.kp-title{font-size:15px;font-weight:600;margin:0;padding-right:36px;line-height:1.35}',
+    '.kp-amount{font-size:44px;font-weight:700;letter-spacing:-.03em;line-height:1;margin:18px 0 6px;font-variant-numeric:tabular-nums}',
+    '.kp-amount small{font-size:24px;font-weight:600;color:var(--grey,#888);margin-right:3px;letter-spacing:0}',
+    '.kp-hint{font-size:12px;line-height:1.5;color:var(--grey,#888);margin:0}',
+    '.kp-hint b{color:var(--white,#f5f5f5);font-weight:600}',
+    '.kp-qrwrap{display:flex;justify-content:center;margin:18px 0 14px}',
+    '.kp-qr{width:188px;height:188px;padding:12px;background:#fff;border-radius:16px;line-height:0;box-shadow:0 0 0 1px rgba(128,128,128,.18)}',
+    '.kp-qr svg{width:100%;height:100%;display:block}',
+    '.kp-btn{display:none;align-items:center;justify-content:center;width:100%;padding:13px 18px;border:0;border-radius:12px;background:var(--white,#f5f5f5);color:var(--black,#0a0a0a);font:inherit;font-size:14px;font-weight:700;letter-spacing:.02em;text-decoration:none;cursor:pointer;margin-bottom:14px;transition:transform .16s var(--kp-out),opacity .15s}',
+    '.kp-btn:active{transform:scale(.97)}',
+    '@media (hover:hover){.kp-btn:hover{opacity:.88}}',
+    '.kp-btn.kp-solid{display:flex}',
+    '.kp-status{display:flex;align-items:center;gap:10px;padding:11px 14px;border:1px solid var(--border,#1e1e1e);border-radius:12px;font-size:13px;color:var(--grey,#888)}',
+    '.kp-status .kp-t{margin-left:auto;font-variant-numeric:tabular-nums;font-size:12px}',
+    '.kp-dot{width:8px;height:8px;border-radius:50%;background:#e0a526;flex-shrink:0;animation:kp-pulse 1.4s ease-in-out infinite}',
+    '@keyframes kp-pulse{50%{opacity:.25}}',
+    '.kp-more{margin-top:12px;font-size:12px;color:var(--grey,#888)}',
+    '.kp-more summary{cursor:pointer;padding:4px 0;width:fit-content;border-radius:4px}',
+    '.kp-more form{margin-top:10px;display:flex;gap:8px}',
+    '.kp-more input{flex:1;min-width:0;background:var(--black,#0a0a0a);color:var(--white,#f5f5f5);border:1px solid var(--border,#1e1e1e);border-radius:10px;padding:10px 12px;font:inherit;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;letter-spacing:.04em;outline:none;transition:border-color .15s}',
+    '.kp-more input:focus{border-color:var(--grey,#888)}',
+    '.kp-more button{border:1px solid var(--border,#1e1e1e);background:transparent;color:var(--white,#f5f5f5);border-radius:10px;padding:0 14px;font:inherit;font-size:12px;font-weight:600;cursor:pointer;transition:transform .16s var(--kp-out),border-color .15s}',
+    '.kp-more button:active{transform:scale(.97)}.kp-more button:disabled{opacity:.5}',
+    '.kp-err{min-height:1.2em;margin-top:8px;font-size:12px;color:#ff453a}',
+    '.kp-center{text-align:center;padding:14px 4px 4px}',
+    '.kp-center h3{margin:14px 0 6px;font-size:20px;font-weight:700;letter-spacing:-.01em}',
+    '.kp-center p{margin:0;font-size:13px;line-height:1.5;color:var(--grey,#888)}',
+    '.kp-center .kp-btn{display:flex;margin:18px 0 0}',
+    '.kp-tick{position:relative;width:76px;height:76px;margin:6px auto 0}',
+    '.kp-tick svg{width:100%;height:100%;display:block;overflow:visible}',
+    '.kp-tick circle,.kp-tick path{fill:none;stroke:#34c759;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}',
+    '.kp-tick circle{stroke-dasharray:189;stroke-dashoffset:189;animation:kp-draw .5s var(--kp-out) forwards}',
+    '.kp-tick path{stroke-dasharray:44;stroke-dashoffset:44;animation:kp-draw .38s var(--kp-out) .22s forwards}',
+    '.kp-tick::after{content:"";position:absolute;inset:0;border-radius:50%;border:2px solid #34c759;opacity:0;animation:kp-ring .7s ease-out .3s}',
+    '@keyframes kp-draw{to{stroke-dashoffset:0}}',
+    '@keyframes kp-ring{0%{opacity:.5;transform:scale(.9)}100%{opacity:0;transform:scale(1.5)}}',
+    '.kp-warn{width:56px;height:56px;margin:6px auto 0;border-radius:50%;display:grid;place-items:center;background:rgba(255,69,58,.12);color:#ff453a}',
+    '.kp-panel[hidden]{display:none}',
+    '.kp-panel.kp-swap{animation:kp-in .22s var(--kp-out) both}',
+    '@keyframes kp-in{from{opacity:0;transform:translateY(6px)}}',
+    '@media (max-width:560px){.kp-overlay{align-items:flex-end;padding:0}.kp-sheet{max-width:none;border-radius:22px 22px 0 0;padding-bottom:calc(22px + env(safe-area-inset-bottom));transform:translateY(28px);max-height:92dvh}.kp-overlay.is-out .kp-sheet{transform:translateY(20px)}}',
+    '@media (prefers-reduced-motion:reduce){.kp-overlay,.kp-sheet,.kp-x,.kp-btn,.kp-more button,.kp-panel.kp-swap{transition:none!important;animation:none!important}.kp-dot{animation:none}.kp-tick circle,.kp-tick path{animation:none;stroke-dashoffset:0}.kp-tick::after{display:none}}'
+  ].join('\n');
+  var cssDone = false;
+  function ensureCss() {
+    if (cssDone) return; cssDone = true;
+    var s = document.createElement('style'); s.setAttribute('data-kfspay', ''); s.textContent = CSS; document.head.appendChild(s);
+  }
+
+  /* ───────────────────────── helpers ───────────────────────── */
+  var SVG_X = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>';
+  var SVG_TICK = '<div class="kp-tick" aria-hidden="true"><svg viewBox="0 0 76 76"><circle cx="38" cy="38" r="30"/><path d="M25 39l9 9 18-20"/></svg></div>';
+  var SVG_WARN = '<div class="kp-warn" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="7.5" x2="12" y2="12.5"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg></div>';
+
+  function rupees(paise) {
+    var n = paise / 100;
+    return n.toLocaleString('en-IN', { minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2 });
+  }
+  function el(tag, cls, html) { var e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; }
+  function mmss(ms) { var t = Math.max(0, Math.floor(ms / 1000)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); }
+  function csrf() { try { return typeof _csrfToken !== 'undefined' ? _csrfToken || '' : ''; } catch (e) { return ''; } }
+  var isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+
+  /* ───────────────────────── modal ───────────────────────── */
+  var open = null; // only one at a time
+
+  function openModal(cfg) {
+    if (open) return;
+    ensureCss();
+    var order = cfg.order;
+    var id = String(order.order_id || '').replace(/^kfs_/, '');
+    var payPaise = order.pay_amount_paise || order.amount_paise;
+    var prevFocus = document.activeElement;
+    var finished = false, timers = [], pollT = null, tickT = null;
+
+    var overlay = el('div', 'kp-overlay');
+    overlay.setAttribute('role', 'dialog'); overlay.setAttribute('aria-modal', 'true'); overlay.setAttribute('aria-labelledby', 'kp-title');
+    var sheet = el('div', 'kp-sheet'); sheet.tabIndex = -1;
+    var x = el('button', 'kp-x', SVG_X); x.type = 'button'; x.setAttribute('aria-label', 'Close payment');
+    sheet.appendChild(x);
+
+    /* pay panel */
+    var pay = el('div', 'kp-panel');
+    var eyebrow = el('p', 'kp-eyebrow'); eyebrow.textContent = 'KFS Pay · UPI';
+    var title = el('h2', 'kp-title'); title.id = 'kp-title'; title.textContent = cfg.title || 'Payment';
+    var amount = el('div', 'kp-amount', '<small>₹</small>'); amount.appendChild(document.createTextNode(rupees(payPaise)));
+    var hint = el('p', 'kp-hint');
+    hint.innerHTML = 'Pay <b></b> exactly — the paise match this payment to your order.';
+    hint.querySelector('b').textContent = '₹' + rupees(payPaise);
+    var qrWrap = el('div', 'kp-qrwrap'), qrBox = el('div', 'kp-qr'); qrBox.setAttribute('role', 'img'); qrBox.setAttribute('aria-label', 'UPI QR code for ₹' + rupees(payPaise));
+    qrWrap.appendChild(qrBox);
+    var upi = typeof order.upi_link === 'string' && order.upi_link.indexOf('upi://pay?') === 0 ? order.upi_link : '';
+    try {
+      if (upi && typeof qrcode === 'function') { var q = qrcode(0, 'M'); q.addData(upi); q.make(); qrBox.innerHTML = q.createSvgTag({ cellSize: 4, margin: 0, scalable: true }); }
+      else qrBox.textContent = 'QR unavailable';
+    } catch (e) { qrBox.textContent = 'QR unavailable'; }
+    var app = el('a', 'kp-btn' + (isMobile && upi ? ' kp-solid' : '')); app.textContent = 'Pay in UPI app'; if (upi) app.href = upi;
+    var status = el('div', 'kp-status'); status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
+    var dot = el('span', 'kp-dot'), stText = el('span'), timer = el('span', 'kp-t');
+    stText.textContent = 'Waiting for payment…';
+    status.append(dot, stText, timer);
+    var more = el('details', 'kp-more');
+    more.innerHTML = '<summary>Paid but not updating?</summary><form novalidate><input inputmode="numeric" maxlength="12" autocomplete="off" placeholder="12-digit UTR / reference no." aria-label="UTR reference number"><button type="submit">Submit</button></form><div class="kp-err" role="alert"></div>';
+    var form = more.querySelector('form'), utrIn = more.querySelector('input'), utrBtn = more.querySelector('button'), utrErr = more.querySelector('.kp-err');
+    pay.append(eyebrow, title, amount, hint, qrWrap, app, status, more);
+    sheet.appendChild(pay);
+
+    /* done + failed panels */
+    var done = el('div', 'kp-panel kp-center', SVG_TICK + '<h3>Payment received</h3><p></p>'); done.hidden = true; done.setAttribute('role', 'status');
+    done.querySelector('p').textContent = '₹' + rupees(payPaise) + ' paid. Finishing up…';
+    var fail = el('div', 'kp-panel kp-center', SVG_WARN + '<h3></h3><p></p><button class="kp-btn" type="button">Close</button>'); fail.hidden = true;
+    sheet.append(done, fail);
+    overlay.appendChild(sheet);
+
+    /* lifecycle */
+    function swap(panel) {
+      [pay, done, fail].forEach(function (p) { p.hidden = p !== panel; });
+      panel.classList.remove('kp-swap'); void panel.offsetWidth; panel.classList.add('kp-swap');
+    }
+    function cleanup() {
+      finished = true; clearTimeout(pollT); clearInterval(tickT); timers.forEach(clearTimeout);
+      document.removeEventListener('keydown', onKey, true);
+      document.removeEventListener('visibilitychange', onVis);
+      document.documentElement.style.overflow = prevOverflow;
+    }
+    function close(paid) {
+      if (!open) return; var me = open; open = null; cleanup();
+      overlay.classList.add('is-out');
+      setTimeout(function () {
+        overlay.remove();
+        try { if (prevFocus && prevFocus.focus) prevFocus.focus(); } catch (e) {}
+        if (paid) cfg.onPaid && cfg.onPaid(); else cfg.onClose && cfg.onClose();
+      }, CLOSE_MS);
+    }
+    function expired() {
+      if (finished) return; cleanup();
+      fail.querySelector('h3').textContent = 'This payment window expired';
+      fail.querySelector('p').textContent = 'No money was taken. Close this and start again to get a fresh QR. If you already paid, contact the organisers with your UPI reference.';
+      fail.querySelector('button').textContent = 'Try again';
+      swap(fail); fail.querySelector('button').focus();
+    }
+    function paid() {
+      if (finished) return; cleanup();
+      swap(done);
+      timers.push(setTimeout(function () { close(true); }, DONE_HOLD_MS));
+    }
+    function applyStatus(s) {
+      if (s === 'paid') return paid();
+      if (s === 'expired') return expired();
+      if (s === 'submitted') { stText.textContent = 'Reference received — waiting for confirmation'; more.hidden = true; }
+      else if (s === 'rejected') { stText.textContent = 'Couldn’t match that reference — check it and retry'; more.hidden = false; more.open = true; utrBtn.disabled = false; }
+      else { stText.textContent = 'Waiting for payment…'; }
+    }
+    function poll() {
+      if (finished) return;
+      fetch('/api/kfspay/status/' + encodeURIComponent(id), { cache: 'no-store', credentials: 'include' })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (j) { if (j && j.status) applyStatus(j.status); })
+        .catch(function () {})
+        .then(function () { if (!finished) pollT = setTimeout(poll, POLL_MS); });
+    }
+    function onVis() { if (!document.hidden && !finished) { clearTimeout(pollT); poll(); } } // back from the UPI app → check immediately
+    function onKey(e) {
+      if (e.key === 'Escape') { e.stopPropagation(); close(false); return; }
+      if (e.key !== 'Tab') return;
+      var f = Array.prototype.filter.call(sheet.querySelectorAll('button,a[href],input,summary'), function (n) { return n.offsetParent !== null && !n.disabled; });
+      if (!f.length) return;
+      var first = f[0], last = f[f.length - 1];
+      if (e.shiftKey && (document.activeElement === first || document.activeElement === sheet)) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    }
+
+    x.addEventListener('click', function () { close(false); });
+    fail.querySelector('button').addEventListener('click', function () { close(false); });
+    overlay.addEventListener('mousedown', function (e) { if (e.target === overlay && !finished) close(false); });
+    utrIn.addEventListener('input', function () { utrIn.value = utrIn.value.replace(/\D/g, '').slice(0, 12); utrErr.textContent = ''; });
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      if (!/^\d{12}$/.test(utrIn.value)) { utrErr.textContent = 'UTR is the 12-digit reference number in your UPI app.'; return; }
+      utrBtn.disabled = true; utrErr.textContent = '';
+      fetch('/api/kfspay/' + encodeURIComponent(id) + '/utr', {
+        method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf() },
+        body: JSON.stringify({ utr: utrIn.value })
+      }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+        .then(function (res) { if (res.ok) applyStatus(res.j.status || 'submitted'); else { utrErr.textContent = res.j.error || 'Could not submit that reference.'; utrBtn.disabled = false; } })
+        .catch(function () { utrErr.textContent = 'Network error — try again.'; utrBtn.disabled = false; });
+    });
+
+    var prevOverflow = document.documentElement.style.overflow;
+    document.documentElement.style.overflow = 'hidden';
+    document.body.appendChild(overlay);
+    open = { close: close };
+    document.addEventListener('keydown', onKey, true);
+    document.addEventListener('visibilitychange', onVis);
+    requestAnimationFrame(function () { overlay.classList.add('is-in'); sheet.focus({ preventScroll: true }); });
+
+    function tick() {
+      var left = (order.exp || 0) - Date.now();
+      if (order.exp && left <= 0) return expired();
+      timer.textContent = order.exp ? mmss(left) : '';
+    }
+    tick(); tickT = setInterval(tick, 1000);
+    pollT = setTimeout(poll, 1200);
+  }
+
+  /* ───────────────────────── Razorpay-compatible adapter ───────────────────────── */
+  function checkoutFor(order) {
+    return function KfsCheckout(opts) {
+      opts = opts || {};
+      this.open = function () {
+        openModal({
+          order: order,
+          title: opts.description || 'Payment',
+          onPaid: function () {
+            // The server re-verifies with KFS Pay; these fields are only carriers for the order id.
+            opts.handler && opts.handler({ razorpay_order_id: order.order_id, razorpay_payment_id: order.order_id, razorpay_signature: 'kfspay' });
+          },
+          onClose: function () { opts.modal && opts.modal.ondismiss && opts.modal.ondismiss(); }
+        });
+      };
+    };
+  }
+
+  window.kfsGatewayCtor = function (orderData) {
+    return orderData && orderData.gateway === 'kfspay' ? checkoutFor(orderData) : window.Razorpay;
+  };
+  window.KfsPay = {
+    isActive: function () { return gateway().then(function (g) { return g === 'kfspay'; }); },
+    gatewayName: function () { return gwName; },
+    refreshLabels: applyLabels
+  };
+})();
