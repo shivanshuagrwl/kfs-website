@@ -1,2 +1,6 @@
-﻿node_modules/
-.memcache.jsonenv.env 
+node_modules/
+.memcache.json
+.env
+.env.*
+!.env.example
+*.log
