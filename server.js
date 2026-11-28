@@ -1132,6 +1132,18 @@ app.use(helmet({
   crossOriginOpenerPolicy: { policy: "same-origin-allow-popups" },
 }));
 
+// ── KFS Pay (built-in gateway, same service) ────────────────────────────────
+// Mounted BEFORE the body parsers on purpose: it reads its own request body.
+// All its data (UPI ID, keys, payments) lives encrypted in the Supabase table kfspay_store.
+const kfsGw = require("./kfspay/gateway")({
+  supabase,
+  prefix: "/kfspay",
+  publicUrl: process.env.NODE_ENV === "production" ? "https://kiitfilmsociety.in" : `http://localhost:${PORT}`,
+  logoPath: path.join(__dirname, "public", "images", "kfs-logo.png"),
+  qrPath: path.join(__dirname, "public", "kfspay-qr.js"),
+});
+app.use("/kfspay", kfsGw.handler);
+
 // Fix 3: Add body size limit to prevent large payload DoS attacks (was unlimited)
 app.use(express.json({ limit: '100kb' }));
 app.use(express.urlencoded({ extended: true, limit: '100kb' }));
@@ -13278,7 +13290,7 @@ async function createRazorpayOrder(amountPaise, receiptId) {
 // Admin picks the active gateway in Site Settings (master only). Stored in the
 // `settings` table:
 //   payment_gateway   'razorpay' (default) | 'kfspay'
-//   kfspay_base_url   e.g. https://pay.kiitfilmsociety.in   (never public)
+//   kfspay_base_url   built-in: http://127.0.0.1:PORT/kfspay (set by Activate; never public)
 //   kfspay_api_key    upk_…                                  (never public)
 //
 // Flow: create-order → we create a payment on the KFS Pay server (server-to-
@@ -13480,6 +13492,7 @@ app.get("/api/admin/payment-gateway", masterMiddleware, async (req, res) => {
       razorpay_ready: !!(RAZORPAY_KEY_ID && RAZORPAY_KEY_SECRET),
       razorpay_test: !!(RAZORPAY_KEY_ID || "").startsWith("rzp_test_"),
       kfspay: {
+        activated: kfsGw.activated(),
         base_url: s.kfspay_base_url || "",
         key_set: !!kfsOpen(s.kfspay_api_key),
         key_hint: kfsOpen(s.kfspay_api_key) ? "upk_••••" + kfsOpen(s.kfspay_api_key).slice(-4) : "",
@@ -13581,6 +13594,46 @@ app.post("/api/admin/payment-gateway/test", masterMiddleware, async (req, res) =
     res.json({ ok: true, ms: Date.now() - t0 });
   } catch (e) {
     res.status(502).json({ error: e.status === 401 ? "KFS Pay rejected the API key." : "Couldn’t reach KFS Pay at that URL." });
+  }
+});
+
+// ADMIN (master): one-click activation of the built-in KFS Pay. Creates the receiving
+// account from the name + UPI ID typed here (nothing in env/GitHub), stores the API key
+// ENCRYPTED in settings, and returns the key ONCE so it can be used on /kfspay/dashboard.
+app.post("/api/admin/payment-gateway/activate", masterMiddleware, async (req, res) => {
+  try {
+    const out = await kfsGw.provision(req.body?.name, req.body?.upi);
+    const { error } = await supabase.from("settings").upsert([
+      { key: "kfspay_base_url", value: `http://127.0.0.1:${PORT}/kfspay` },
+      { key: "kfspay_api_key", value: kfsSeal(out.api_key) },
+    ], { onConflict: "key" });
+    memInvalidate("payment_gateway_cfg", "settings");
+    logActivity(req.admin.id, req.admin.name, "update", "settings", `KFS Pay activated, receiver UPI ${String(req.body.upi).trim()}`)
+      .catch((e) => console.error("[activity]", e.message));
+    res.setHeader("Cache-Control", "no-store");
+    if (error) return res.status(500).json({ error: "KFS Pay was created but saving its key failed. Press “Generate new key” to finish." });
+    res.json({ success: true, api_key: out.api_key });
+  } catch (e) {
+    res.status(e.status && e.status < 500 ? e.status : 500).json({ error: e.status && e.status < 500 ? e.message : "Internal server error" });
+  }
+});
+
+// ADMIN (master): replace the live API key (old one stops working immediately). New key shown once.
+app.post("/api/admin/payment-gateway/rotate-key", masterMiddleware, async (req, res) => {
+  try {
+    const key = await kfsGw.rotateKey();
+    const { error } = await supabase.from("settings").upsert([
+      { key: "kfspay_base_url", value: `http://127.0.0.1:${PORT}/kfspay` },
+      { key: "kfspay_api_key", value: kfsSeal(key) },
+    ], { onConflict: "key" });
+    memInvalidate("payment_gateway_cfg", "settings");
+    logActivity(req.admin.id, req.admin.name, "update", "settings", "KFS Pay API key regenerated")
+      .catch((e) => console.error("[activity]", e.message));
+    res.setHeader("Cache-Control", "no-store");
+    if (error) return res.status(500).json({ error: "Key changed but saving it failed. Press “Generate new key” again." });
+    res.json({ success: true, api_key: key });
+  } catch (e) {
+    res.status(e.status && e.status < 500 ? e.status : 500).json({ error: e.status && e.status < 500 ? e.message : "Internal server error" });
   }
 });
 
@@ -23790,6 +23843,7 @@ app.post("/api/admin/kfs-broadcast", authMiddleware, async (req, res) => {
 app.listen(PORT, async () => {
   console.log(`KFS server running on port ${PORT}`);
   await initDB();
+  await kfsGw.init();        // ← KFS Pay: load encrypted store from Supabase
   await initMemberDB();      // ← member portal init
   await loadMemberViolations(); // ← restore mutes/bans across restarts
   await initStudioWallDB();  // ← studio wall table check
