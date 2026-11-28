@@ -5599,7 +5599,7 @@ app.get("/api/settings", async (req, res) => {
     const { data } = await supabasePublic
       .from("settings")
       .select("*")
-      .not("key", "in", '("admin_password","brevo_api_key","smtp_from_name")');
+      .not("key", "in", '("admin_password","brevo_api_key","smtp_from_name","kfspay_api_key","kfspay_base_url")');
     const o = {};
     (data || []).forEach((r) => (o[r.key] = r.value));
     return o;
@@ -9010,8 +9010,10 @@ app.post(
   eventFormPaymentLimit,
   csrfProtect,
   async (req, res) => {
-    if (!RAZORPAY_KEY_ID || !RAZORPAY_KEY_SECRET) {
-      console.error("[event-form/create-order] Razorpay env vars not configured.");
+    const pcfg = await getPaymentConfig();
+    const useKfs = pcfg.gateway === "kfspay";
+    if (useKfs ? !pcfg.kfspay.ready : (!RAZORPAY_KEY_ID || !RAZORPAY_KEY_SECRET)) {
+      console.error("[event-form/create-order] Payment gateway not configured.");
       return res
         .status(503)
         .json({ error: "Payment gateway not configured. Contact support." });
@@ -9047,6 +9049,9 @@ app.post(
       // (~61 chars) was silently rejected by Razorpay's API on every request,
       // which surfaced to users as "Could not initiate payment. Please try again."
       // Keep it short — same safe pattern as the donation flow's receipt ID.
+      if (useKfs) {
+        return res.json(await kfsCreateOrderResponse(pcfg, requiredAmountPaise, "evt", req.params.id, "Event registration"));
+      }
       const receiptId = `kfs_evt_${Date.now()}`;
       const order = await createRazorpayOrder(requiredAmountPaise, receiptId);
       return res.json({
@@ -9348,6 +9353,30 @@ app.post("/api/events/:id/form/submit", strictWriteLimit, upload.any(), async (r
       return res
         .status(402)
         .json({ error: "Payment is required to complete this registration." });
+    if (isKfsOrderId(razorpay_order_id)) {
+      // ── KFS Pay: verified server-to-server, never from browser claims ──
+      const pcfg = await getPaymentConfig();
+      if (!pcfg.kfspay.ready)
+        return res.status(503).json({ error: "Payment gateway not configured." });
+      const { data: kfsExisting } = await supabase
+        .from("form_responses").select("id").eq("razorpay_order_id", razorpay_order_id).maybeSingle();
+      if (kfsExisting) return res.json({ success: true, duplicate: true, id: kfsExisting.id });
+      let v;
+      try {
+        v = await kfsVerifyPayment(pcfg, razorpay_order_id, requiredAmountPaise, "evt", req.params.id);
+      } catch (e) {
+        console.warn("[event-form/submit] KFS Pay verify failed:", e.message);
+        return res.status(502).json({ error: "Could not verify payment. Please try again in a moment." });
+      }
+      if (!v.ok) return res.status(402).json({ error: v.error });
+      paymentRecord = {
+        amount_paise: requiredAmountPaise,
+        razorpay_order_id: v.orderId,
+        razorpay_payment_id: v.paymentId,
+        razorpay_signature: "kfspay",
+        payment_verified_at: new Date().toISOString(),
+      };
+    } else {
     if (!RAZORPAY_KEY_SECRET)
       return res.status(503).json({ error: "Payment gateway not configured." });
 
@@ -9416,6 +9445,7 @@ app.post("/api/events/:id/form/submit", strictWriteLimit, upload.any(), async (r
       razorpay_signature,
       payment_verified_at: new Date().toISOString(),
     };
+    }
   }
 
   // 3b. Duplicate check — block if same email or phone already submitted for this event
@@ -10205,8 +10235,10 @@ app.get("/api/forms/:slug", async (req, res) => {
 
 // PUBLIC: Create a Razorpay order for a paid section in a standalone form.
 app.post("/api/forms/:slug/create-order", standaloneFormPaymentLimit, csrfProtect, async (req, res) => {
-  if (!RAZORPAY_KEY_ID || !RAZORPAY_KEY_SECRET) {
-    console.error("[standalone-form/create-order] Razorpay env vars not configured.");
+  const pcfg = await getPaymentConfig();
+  const useKfs = pcfg.gateway === "kfspay";
+  if (useKfs ? !pcfg.kfspay.ready : (!RAZORPAY_KEY_ID || !RAZORPAY_KEY_SECRET)) {
+    console.error("[standalone-form/create-order] Payment gateway not configured.");
     return res.status(503).json({ error: "Payment gateway not configured. Contact support." });
   }
   const { data: form, error: formErr } = await supabasePublic
@@ -10230,6 +10262,9 @@ app.post("/api/forms/:slug/create-order", standaloneFormPaymentLimit, csrfProtec
     return res.status(400).json({ error: "No payment is required at this step." });
   }
   try {
+    if (useKfs) {
+      return res.json(await kfsCreateOrderResponse(pcfg, requiredAmountPaise, "sf", form.id, "Form submission"));
+    }
     const receiptId = `kfs_sf_${Date.now()}`;
     const order = await createRazorpayOrder(requiredAmountPaise, receiptId);
     return res.json({ order_id: order.id, key_id: RAZORPAY_KEY_ID, amount_paise: requiredAmountPaise });
@@ -10278,6 +10313,28 @@ app.post("/api/forms/:slug/submit", strictWriteLimit, upload.any(), async (req, 
     const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = payment || {};
     if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature)
       return res.status(402).json({ error: "Payment is required to complete this submission." });
+    if (isKfsOrderId(razorpay_order_id)) {
+      const pcfg = await getPaymentConfig();
+      if (!pcfg.kfspay.ready) return res.status(503).json({ error: "Payment gateway not configured." });
+      const { data: kfsExisting } = await supabase
+        .from("standalone_form_responses").select("id").eq("razorpay_order_id", razorpay_order_id).maybeSingle();
+      if (kfsExisting) return res.json({ success: true, duplicate: true, id: kfsExisting.id });
+      let v;
+      try {
+        v = await kfsVerifyPayment(pcfg, razorpay_order_id, requiredAmountPaise, "sf", form.id);
+      } catch (e) {
+        console.warn("[standalone-form/submit] KFS Pay verify failed:", e.message);
+        return res.status(502).json({ error: "Could not verify payment. Please try again in a moment." });
+      }
+      if (!v.ok) return res.status(402).json({ error: v.error });
+      paymentRecord = {
+        amount_paise: requiredAmountPaise,
+        razorpay_order_id: v.orderId,
+        razorpay_payment_id: v.paymentId,
+        razorpay_signature: "kfspay",
+        payment_verified_at: new Date().toISOString(),
+      };
+    } else {
     if (!RAZORPAY_KEY_SECRET) return res.status(503).json({ error: "Payment gateway not configured." });
 
     const { data: existingPay } = await supabase
@@ -10318,6 +10375,7 @@ app.post("/api/forms/:slug/submit", strictWriteLimit, upload.any(), async (req, 
       razorpay_signature,
       payment_verified_at: new Date().toISOString(),
     };
+    }
   }
 
   const imageUrls = {};
@@ -13214,6 +13272,318 @@ async function createRazorpayOrder(amountPaise, receiptId) {
   return data;
 }
 
+// ══════════════════════════════════════════════════════════════════════════════
+// KFS PAY — direct-UPI gateway, selectable as an alternative to Razorpay
+// ══════════════════════════════════════════════════════════════════════════════
+// Admin picks the active gateway in Site Settings (master only). Stored in the
+// `settings` table:
+//   payment_gateway   'razorpay' (default) | 'kfspay'
+//   kfspay_base_url   e.g. https://pay.kiitfilmsociety.in   (never public)
+//   kfspay_api_key    upk_…                                  (never public)
+//
+// Flow: create-order → we create a payment on the KFS Pay server (server-to-
+// server, amount computed here, never taken from the browser) → browser shows a
+// UPI QR and polls /api/kfspay/status/:id → the final submit/verify route asks
+// KFS Pay directly whether that payment is "paid" and for how much. The browser
+// never gets to assert that a payment happened.
+// Orders are recorded in the existing razorpay_* columns as kfs_<id> so no DB
+// migration is needed and existing receipts / sheets / analytics keep working.
+
+const KFS_ORDER_RE = /^kfs_[a-f0-9]{16}$/;
+const KFS_ID_RE = /^[a-f0-9]{16}$/;
+const isKfsOrderId = (v) => typeof v === "string" && KFS_ORDER_RE.test(v);
+const kfsRef = (v) => String(v || "").replace(/[^a-z0-9]/gi, "").slice(0, 8).toLowerCase() || "x";
+
+// ── Secrets at rest: the KFS Pay API key is AES-256-GCM encrypted before it is
+// written to the settings table, so a leaked DB row / backup / RLS slip exposes
+// only ciphertext. Key material: SETTINGS_ENC_KEY (recommended — set once, keep it)
+// else JWT_SECRET. Old plain-text values still work and are re-encrypted the next
+// time the admin saves. If the key material changes the stored key reads as "not
+// set" and the admin simply re-enters it.
+function _kfsEncKey() {
+  const m = process.env.SETTINGS_ENC_KEY || process.env.JWT_SECRET;
+  if (!m) throw new Error("SETTINGS_ENC_KEY (or JWT_SECRET) must be set to store secrets");
+  return crypto.createHash("sha256").update("kfs-settings-v1|" + m).digest();
+}
+function kfsSeal(plain) {
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv("aes-256-gcm", _kfsEncKey(), iv);
+  c.setAAD(Buffer.from("kfspay_api_key"));
+  const ct = Buffer.concat([c.update(String(plain), "utf8"), c.final()]);
+  return "enc:v1:" + [iv, c.getAuthTag(), ct].map((b) => b.toString("base64url")).join(".");
+}
+function kfsOpen(stored) {
+  if (!stored) return "";
+  if (!String(stored).startsWith("enc:v1:")) return String(stored);
+  try {
+    const [iv, tag, ct] = String(stored).slice(7).split(".").map((x) => Buffer.from(x, "base64url"));
+    const d = crypto.createDecipheriv("aes-256-gcm", _kfsEncKey(), iv);
+    d.setAAD(Buffer.from("kfspay_api_key"));
+    d.setAuthTag(tag);
+    return Buffer.concat([d.update(ct), d.final()]).toString("utf8");
+  } catch { return ""; }
+}
+
+async function getPaymentConfig() {
+  return memCache("payment_gateway_cfg", 10, async () => {
+    const { data } = await supabase
+      .from("settings")
+      .select("key,value")
+      .in("key", ["payment_gateway", "kfspay_base_url", "kfspay_api_key"]);
+    const s = {};
+    (data || []).forEach((r) => { s[r.key] = r.value; });
+    return {
+      gateway: s.payment_gateway === "kfspay" ? "kfspay" : "razorpay",
+      razorpayReady: !!(RAZORPAY_KEY_ID && RAZORPAY_KEY_SECRET),
+      kfspay: {
+        base_url: (s.kfspay_base_url || "").replace(/\/+$/, ""),
+        api_key: kfsOpen(s.kfspay_api_key),
+        ready: !!(s.kfspay_base_url && kfsOpen(s.kfspay_api_key)),
+      },
+    };
+  });
+}
+
+// https only — plain http is allowed solely for a loopback dev server
+function validKfsBaseUrl(u) {
+  try {
+    const x = new URL(u);
+    if (x.username || x.password || x.search || x.hash) return false;
+    if (x.protocol === "https:") return true;
+    return x.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(x.hostname);
+  } catch { return false; }
+}
+
+async function kfsRequest(cfg, method, path, body, auth = true) {
+  const headers = { "Content-Type": "application/json" };
+  if (auth) headers.Authorization = "Bearer " + cfg.kfspay.api_key;
+  const r = await fetch(cfg.kfspay.base_url + path, {
+    method,
+    headers,
+    body: body ? JSON.stringify(body) : undefined,
+    redirect: "error",
+    signal: AbortSignal.timeout(10000),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const err = new Error(j.error || "KFS Pay HTTP " + r.status);
+    err.status = r.status;
+    throw err;
+  }
+  return j;
+}
+
+// scope: evt | sf | don — ref: short id of the form/event. Both are baked into the
+// KFS Pay order_id so a payment made for one thing can't be replayed on another.
+async function kfsCreateOrderResponse(cfg, amountPaise, scope, ref, note) {
+  const receipt = `${scope}_${kfsRef(ref)}_${Date.now().toString(36)}`.slice(0, 40);
+  const j = await kfsRequest(cfg, "POST", "/api/payments", {
+    amount: amountPaise / 100,
+    order_id: receipt,
+    note: String(note || "KFS").slice(0, 50),
+  });
+  if (!KFS_ID_RE.test(String(j.id || ""))) throw new Error("KFS Pay returned an unexpected response");
+  return {
+    gateway: "kfspay",
+    order_id: "kfs_" + j.id,
+    amount_paise: amountPaise,
+    pay_amount_paise: Math.round(Number(j.pay_amount || j.amount) * 100),
+    upi_link: j.upi_link,
+    exp: j.exp,
+    merchant: j.merchant,
+  };
+}
+
+// Ask KFS Pay (not the browser) whether this order is paid, and for how much.
+// expectedPaise === null → amount is taken from KFS Pay and the caller range-checks it.
+async function kfsVerifyPayment(cfg, orderId, expectedPaise, scope, ref) {
+  if (!isKfsOrderId(orderId)) return { ok: false, error: "Invalid payment reference." };
+  const p = await kfsRequest(cfg, "GET", "/api/payments/" + orderId.slice(4));
+  if (p.status !== "paid") {
+    return { ok: false, error: p.status === "submitted"
+      ? "Your payment is still awaiting confirmation. Please wait a moment and try again."
+      : "Payment not completed." };
+  }
+  const paidPaise = Math.round(Number(p.amount) * 100);
+  if (expectedPaise !== null && paidPaise !== expectedPaise)
+    return { ok: false, error: "Payment amount does not match the required amount." };
+  if (!String(p.order_id || "").startsWith(`${scope}_${kfsRef(ref)}_`))
+    return { ok: false, error: "This payment was made for something else." };
+  return {
+    ok: true,
+    orderId,
+    paymentId: p.utr ? "kfs_utr_" + p.utr : orderId,
+    amountPaise: paidPaise,
+  };
+}
+
+const kfsPollLimit = rateLimit({
+  windowMs: 60 * 1000,
+  max: 120,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Too many requests. Please slow down." },
+  keyGenerator: (req, res) => ipKeyGenerator(req, res),
+});
+
+// PUBLIC: which gateway is active (no secrets)
+app.get("/api/payment-gateway", async (req, res) => {
+  try {
+    const cfg = await getPaymentConfig();
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ gateway: cfg.gateway });
+  } catch {
+    res.json({ gateway: "razorpay" });
+  }
+});
+
+// PUBLIC: poll a KFS Pay order created by this site → only a status, nothing else
+app.get("/api/kfspay/status/:id", kfsPollLimit, async (req, res) => {
+  const id = req.params.id;
+  if (!KFS_ID_RE.test(id)) return res.status(400).json({ error: "Bad id" });
+  try {
+    const cfg = await getPaymentConfig();
+    if (!cfg.kfspay.ready) return res.status(503).json({ error: "Not configured" });
+    const p = await kfsRequest(cfg, "GET", "/api/payments/" + id);
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ status: p.status, exp: p.exp });
+  } catch (e) {
+    res.status(e.status === 404 ? 404 : 502).json({ error: "Could not check payment" });
+  }
+});
+
+// PUBLIC: buyer paid but auto-confirm didn't fire → submit the 12-digit UTR
+app.post("/api/kfspay/:id/utr", kfsPollLimit, csrfProtect, async (req, res) => {
+  const id = req.params.id;
+  const utr = String(req.body?.utr || "").trim();
+  if (!KFS_ID_RE.test(id)) return res.status(400).json({ error: "Bad id" });
+  if (!/^\d{12}$/.test(utr)) return res.status(400).json({ error: "UTR is the 12-digit reference number in your UPI app." });
+  try {
+    const cfg = await getPaymentConfig();
+    if (!cfg.kfspay.ready) return res.status(503).json({ error: "Not configured" });
+    const p = await kfsRequest(cfg, "POST", `/api/public/${id}/utr`, { utr }, false);
+    res.json({ status: p.status });
+  } catch (e) {
+    res.status(e.status && e.status < 500 ? e.status : 502).json({ error: e.status && e.status < 500 ? e.message : "Could not submit UTR" });
+  }
+});
+
+// ADMIN (master): read gateway config — the API key is never sent back
+app.get("/api/admin/payment-gateway", masterMiddleware, async (req, res) => {
+  try {
+    const { data } = await supabase.from("settings").select("key,value")
+      .in("key", ["payment_gateway", "kfspay_base_url", "kfspay_api_key"]);
+    const s = {};
+    (data || []).forEach((r) => { s[r.key] = r.value; });
+    res.json({
+      gateway: s.payment_gateway === "kfspay" ? "kfspay" : "razorpay",
+      razorpay_ready: !!(RAZORPAY_KEY_ID && RAZORPAY_KEY_SECRET),
+      razorpay_test: !!(RAZORPAY_KEY_ID || "").startsWith("rzp_test_"),
+      kfspay: {
+        base_url: s.kfspay_base_url || "",
+        key_set: !!kfsOpen(s.kfspay_api_key),
+        key_hint: kfsOpen(s.kfspay_api_key) ? "upk_••••" + kfsOpen(s.kfspay_api_key).slice(-4) : "",
+      },
+    });
+  } catch {
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// ADMIN (master): switch gateway / save KFS Pay credentials
+app.post("/api/admin/payment-gateway", masterMiddleware, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const gateway = b.gateway === "kfspay" ? "kfspay" : b.gateway === "razorpay" ? "razorpay" : null;
+    if (!gateway) return res.status(400).json({ error: "Choose a gateway." });
+
+    const { data } = await supabase.from("settings").select("key,value")
+      .in("key", ["kfspay_base_url", "kfspay_api_key"]);
+    const cur = {};
+    (data || []).forEach((r) => { cur[r.key] = r.value; });
+
+    const baseUrl = typeof b.kfspay_base_url === "string" && b.kfspay_base_url.trim()
+      ? b.kfspay_base_url.trim().replace(/\/+$/, "") : cur.kfspay_base_url || "";
+    const apiKey = typeof b.kfspay_api_key === "string" && b.kfspay_api_key.trim()
+      ? b.kfspay_api_key.trim() : kfsOpen(cur.kfspay_api_key);
+
+    if (baseUrl && !validKfsBaseUrl(baseUrl))
+      return res.status(400).json({ error: "KFS Pay URL must be an https:// address (no path, query or credentials)." });
+    if (apiKey && !/^upk_live_[a-f0-9]{48}$/.test(apiKey))
+      return res.status(400).json({ error: "Use the LIVE KFS Pay API key (upk_live_…), not the test key." });
+    if (gateway === "kfspay" && !(baseUrl && apiKey))
+      return res.status(400).json({ error: "Add the KFS Pay URL and API key before switching to KFS Pay." });
+    if (gateway === "razorpay" && !(RAZORPAY_KEY_ID && RAZORPAY_KEY_SECRET))
+      return res.status(400).json({ error: "Razorpay keys aren’t set on the server, so it can’t be selected." });
+
+    const rows = [{ key: "payment_gateway", value: gateway }];
+    if (baseUrl) rows.push({ key: "kfspay_base_url", value: baseUrl });
+    if (apiKey) rows.push({ key: "kfspay_api_key", value: kfsSeal(apiKey) });
+    const { error } = await supabase.from("settings").upsert(rows, { onConflict: "key" });
+    if (error) return res.status(500).json({ error: "Internal server error" });
+
+    memInvalidate("payment_gateway_cfg", "settings");
+    logActivity(req.admin.id, req.admin.name, "update", "settings", `Payment gateway → ${gateway}`)
+      .catch((e) => console.error("[activity]", e.message));
+    res.json({ success: true, gateway });
+  } catch (e) {
+    console.error("[payment-gateway] save error:", e.message);
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// ADMIN (master): the receiving account lives on the KFS Pay server, not in code.
+// Read / change the display name + UPI ID from here (proxied with the stored key).
+app.get("/api/admin/payment-gateway/merchant", masterMiddleware, async (req, res) => {
+  try {
+    const cfg = await getPaymentConfig();
+    if (!cfg.kfspay.ready) return res.status(400).json({ error: "Connect KFS Pay first." });
+    const m = await kfsRequest(cfg, "GET", "/api/settings");
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ name: m.name || "", upi: m.upi || "" });
+  } catch (e) {
+    res.status(502).json({ error: "Couldn’t reach KFS Pay." });
+  }
+});
+app.post("/api/admin/payment-gateway/merchant", masterMiddleware, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const name = String(b.name || "").trim();
+    const upi = String(b.upi || "").trim();
+    if (!name || name.length > 60) return res.status(400).json({ error: "Enter a display name (max 60 characters)." });
+    if (!/^[a-zA-Z0-9.\-_]{2,256}@[a-zA-Z]{2,64}$/.test(upi)) return res.status(400).json({ error: "That UPI ID looks invalid (example: name@okhdfc)." });
+    const cfg = await getPaymentConfig();
+    if (!cfg.kfspay.ready) return res.status(400).json({ error: "Connect KFS Pay first." });
+    const before = await kfsRequest(cfg, "GET", "/api/settings");
+    await kfsRequest(cfg, "POST", "/api/settings", { name, upi });
+    logActivity(req.admin.id, req.admin.name, "update", "settings", `KFS Pay receiver UPI ${before.upi || "?"} → ${upi}`)
+      .catch((e) => console.error("[activity]", e.message));
+    res.json({ success: true, name, upi });
+  } catch (e) {
+    res.status(e.status && e.status < 500 ? e.status : 502).json({ error: e.status && e.status < 500 ? e.message : "Couldn’t reach KFS Pay." });
+  }
+});
+
+// ADMIN (master): check that URL + key work, before going live
+app.post("/api/admin/payment-gateway/test", masterMiddleware, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const { data } = await supabase.from("settings").select("key,value")
+      .in("key", ["kfspay_base_url", "kfspay_api_key"]);
+    const cur = {};
+    (data || []).forEach((r) => { cur[r.key] = r.value; });
+    const baseUrl = (typeof b.kfspay_base_url === "string" && b.kfspay_base_url.trim() ? b.kfspay_base_url.trim() : cur.kfspay_base_url || "").replace(/\/+$/, "");
+    const apiKey = typeof b.kfspay_api_key === "string" && b.kfspay_api_key.trim() ? b.kfspay_api_key.trim() : kfsOpen(cur.kfspay_api_key);
+    if (!baseUrl || !apiKey) return res.status(400).json({ error: "Enter the KFS Pay URL and API key first." });
+    if (!validKfsBaseUrl(baseUrl)) return res.status(400).json({ error: "URL must be https://" });
+    const t0 = Date.now();
+    await kfsRequest({ kfspay: { base_url: baseUrl, api_key: apiKey } }, "GET", "/api/payments");
+    res.json({ ok: true, ms: Date.now() - t0 });
+  } catch (e) {
+    res.status(502).json({ error: e.status === 401 ? "KFS Pay rejected the API key." : "Couldn’t reach KFS Pay at that URL." });
+  }
+});
+
 // ── Helper: compute current semester label ────────────────────────────────────
 function currentSemesterLabel() {
   const now   = new Date();
@@ -13377,7 +13747,7 @@ async function generateReceiptPdf({
       ["Payment ID",    paymentId || "—"],
       ["Order ID",      orderId   || "—"],
       ["Date & Time",   dtStr],
-      ["Method",        "Razorpay (UPI / Card / Net Banking)"],
+      ["Method",        String(orderId || "").startsWith("kfs_") ? "KFS Pay (UPI)" : "Razorpay (UPI / Card / Net Banking)"],
       ["Status",        "PAID ✓"],
     ];
     const rowH = 28;
@@ -13565,13 +13935,18 @@ app.post("/api/donation/create-order", donationLimit, csrfProtect, async (req, r
     return res.status(400).json({ error: "Donation amount must be between ₹10 and ₹500." });
   }
 
-  if (!RAZORPAY_KEY_ID || !RAZORPAY_KEY_SECRET) {
-    console.error("[donation] Razorpay env vars not configured.");
+  const pcfg = await getPaymentConfig();
+  const useKfs = pcfg.gateway === "kfspay";
+  if (useKfs ? !pcfg.kfspay.ready : (!RAZORPAY_KEY_ID || !RAZORPAY_KEY_SECRET)) {
+    console.error("[donation] Payment gateway not configured.");
     return res.status(503).json({ error: "Payment gateway not configured. Contact support." });
   }
 
   try {
     const amountPaise = amt * 100;
+    if (useKfs) {
+      return res.json(await kfsCreateOrderResponse(pcfg, amountPaise, "don", "donate", "Donation to KFS"));
+    }
     const receiptId   = `kfs_don_${Date.now()}`;
 
     const order = await createRazorpayOrder(amountPaise, receiptId);
@@ -13609,10 +13984,32 @@ app.post("/api/donation/verify", donationLimit, csrfProtect, async (req, res) =>
     return res.status(400).json({ error: "Missing payment verification fields." });
   }
 
-  if (!RAZORPAY_KEY_SECRET) {
+  // ── KFS Pay path: ask KFS Pay itself; amount comes from there, range-checked ──
+  let kfsVerified = null;
+  if (isKfsOrderId(razorpay_order_id)) {
+    const pcfg = await getPaymentConfig();
+    if (!pcfg.kfspay.ready) return res.status(503).json({ error: "Payment gateway not configured." });
+    try {
+      kfsVerified = await kfsVerifyPayment(pcfg, razorpay_order_id, null, "don", "donate");
+    } catch (e) {
+      console.warn("[donation/verify] KFS Pay verify failed:", e.message);
+      return res.status(502).json({ error: "Could not verify payment. Please try again in a moment." });
+    }
+    if (!kfsVerified.ok) return res.status(402).json({ error: kfsVerified.error });
+    if (kfsVerified.amountPaise < 1000 || kfsVerified.amountPaise > 50000)
+      return res.status(400).json({ error: "Donation amount out of range." });
+  } else if (!RAZORPAY_KEY_SECRET) {
     return res.status(503).json({ error: "Payment gateway not configured." });
   }
 
+  let amountPaise = null;
+  let storedOrderId = razorpay_order_id;
+  let storedPaymentId = razorpay_payment_id;
+  if (kfsVerified) {
+    amountPaise = kfsVerified.amountPaise;
+    storedOrderId = kfsVerified.orderId;
+    storedPaymentId = kfsVerified.paymentId;
+  } else {
   // ── HMAC-SHA256 signature verification (core security step) ──────────────
   const body         = `${razorpay_order_id}|${razorpay_payment_id}`;
   const expectedSig  = crypto
@@ -13646,7 +14043,6 @@ app.post("/api/donation/verify", donationLimit, csrfProtect, async (req, res) =>
   }
 
   // ── Fetch payment amount from Razorpay (never trust client amount) ────────
-  let amountPaise = null;
   try {
     const auth    = Buffer.from(`${RAZORPAY_KEY_ID}:${RAZORPAY_KEY_SECRET}`).toString("base64");
     const payRes  = await fetch(`https://api.razorpay.com/v1/payments/${razorpay_payment_id}`, {
@@ -13658,11 +14054,13 @@ app.post("/api/donation/verify", donationLimit, csrfProtect, async (req, res) =>
     console.warn("[donation/verify] Could not fetch payment amount from Razorpay:", e.message);
   }
 
+  }
+
   // ── Idempotency: prevent duplicate records for same order ─────────────────
   const { data: existing } = await supabase
     .from("donors")
     .select("id")
-    .eq("razorpay_order_id", razorpay_order_id)
+    .eq("razorpay_order_id", storedOrderId)
     .maybeSingle();
 
   if (existing) {
@@ -13679,8 +14077,8 @@ app.post("/api/donation/verify", donationLimit, csrfProtect, async (req, res) =>
     email:                  email || null,
     is_anonymous:           !!is_anonymous,
     tandc_acknowledged:     true,
-    razorpay_order_id,
-    razorpay_payment_id,
+    razorpay_order_id:      storedOrderId,
+    razorpay_payment_id:    storedPaymentId,
     payment_verified_at:    now.toISOString(),
     featured_until:         featuredUntil.toISOString(),
     is_active:              true,
@@ -13698,7 +14096,7 @@ app.post("/api/donation/verify", donationLimit, csrfProtect, async (req, res) =>
     console.error("[donation/verify] DB insert error:", insertErr.message);
     // Payment succeeded but record failed — log for manual reconciliation
     return res.status(500).json({
-      error: "Payment received but record failed. Please contact support with your payment ID: " + razorpay_payment_id,
+      error: "Payment received but record failed. Please contact support with your payment ID: " + storedPaymentId,
     });
   }
 
@@ -13715,8 +14113,8 @@ app.post("/api/donation/verify", donationLimit, csrfProtect, async (req, res) =>
     isAnonymous:     !!is_anonymous,
     cause:           "KIIT Film Society",
     amountPaise,
-    paymentId:       razorpay_payment_id,
-    orderId:         razorpay_order_id,
+    paymentId:       storedPaymentId,
+    orderId:         storedOrderId,
     paymentDateTime: now.toISOString(),
   }).catch(err => console.error("[PaymentBill] Donation bill error:", err.message));
 
@@ -13726,15 +14124,15 @@ app.post("/api/donation/verify", donationLimit, csrfProtect, async (req, res) =>
     email:               email || null,
     roll_no:             roll_no || null,
     amount_paise:        amountPaise,
-    razorpay_payment_id,
-    razorpay_order_id,
+    razorpay_payment_id: storedPaymentId,
+    razorpay_order_id:   storedOrderId,
     semester_label:      currentSemesterLabel(),
     is_anonymous:        !!is_anonymous,
     payment_verified_at: new Date().toISOString(),
     source:              "payment",
   }).catch(err => console.error("[sheets] verify append error:", err.message));
 
-  return res.json({ success: true });
+  return res.json({ success: true, payment_id: storedPaymentId, amount_paise: amountPaise, date: now.toISOString() });
 });
 
 // ── GET /api/donation/stats ───────────────────────────────────────────────────
