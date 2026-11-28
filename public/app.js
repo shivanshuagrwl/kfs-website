@@ -15059,25 +15059,60 @@ async function loadPaymentGatewayAdmin() {
   const d = await apiFetch('/api/admin/payment-gateway');
   if (!d || d.error) { sec.hidden = true; return; }
   sec.hidden = false;
+  const on = !!(d.kfspay.activated && d.kfspay.key_set);
   const rz = document.getElementById('pg-gw-razorpay'), kf = document.getElementById('pg-gw-kfspay');
   rz.checked = d.gateway === 'razorpay'; kf.checked = d.gateway === 'kfspay';
   rz.disabled = !d.razorpay_ready;
   document.getElementById('pg-rzp-status').textContent = d.razorpay_ready ? (d.razorpay_test ? 'Keys found · test mode' : 'Keys found · live') : 'Keys missing on server';
-  document.getElementById('pg-kfs-status').textContent = d.kfspay.key_set ? 'Connected · key ' + d.kfspay.key_hint : 'Not set up yet';
-  document.getElementById('pg-kfs-url').value = d.kfspay.base_url || '';
-  const k = document.getElementById('pg-kfs-key');
-  k.value = ''; k.placeholder = d.kfspay.key_set ? '(saved — enter a new key to replace)' : 'upk_live_…';
+  document.getElementById('pg-kfs-status').textContent = on ? 'Ready · key ' + d.kfspay.key_hint : 'Not activated yet';
+  document.getElementById('pg-setup').hidden = on;
+  document.getElementById('pg-active').hidden = !on;
   sec.querySelectorAll('input[name="pg-gateway"]').forEach(r => { r.onchange = _pgSync; });
   _pgSync();
   const mer = document.getElementById('pg-merchant');
   if (mer) {
-    mer.hidden = !d.kfspay.key_set;
-    if (d.kfspay.key_set) {
+    mer.hidden = !on;
+    if (on) {
       const m = await apiFetch('/api/admin/payment-gateway/merchant');
       if (m && !m.error) { document.getElementById('pg-m-name').value = m.name; document.getElementById('pg-m-upi').value = m.upi; }
       else _pgMsg((m && m.error) || 'Could not load the receiving account.', false);
     }
   }
+}
+function _pgShowKey(k) {
+  const box = document.getElementById('pg-keybox');
+  document.getElementById('pg-newkey').textContent = k;
+  box.hidden = false;
+}
+async function activatePaymentGateway() {
+  const name = document.getElementById('pg-s-name').value.trim();
+  const upi = document.getElementById('pg-s-upi').value.trim();
+  if (!name || !upi) { _pgMsg('Enter a display name and a UPI ID.', false); return; }
+  if (!confirm('Send all KFS Pay payments to ' + upi + '?')) return;
+  const btn = document.querySelector('[data-action="activatePaymentGateway"]');
+  if (btn) btn.disabled = true;
+  _pgMsg('Activating…');
+  const d = await apiFetch('/api/admin/payment-gateway/activate', 'POST', { name, upi });
+  if (btn) btn.disabled = false;
+  if (d && d.success) {
+    _pgMsg('KFS Pay is activated. Now choose it above and press Save Gateway.', true);
+    await loadPaymentGatewayAdmin();
+    _pgShowKey(d.api_key);
+  } else _pgMsg((d && d.error) || 'Could not activate.', false);
+}
+async function rotatePaymentKey() {
+  if (!confirm('Generate a new KFS Pay key? The old key stops working immediately. The website updates itself.')) return;
+  const btn = document.querySelector('[data-action="rotatePaymentKey"]');
+  if (btn) btn.disabled = true;
+  _pgMsg('Generating…');
+  const d = await apiFetch('/api/admin/payment-gateway/rotate-key', 'POST', {});
+  if (btn) btn.disabled = false;
+  if (d && d.success) { _pgMsg('New key generated.', true); _pgShowKey(d.api_key); }
+  else _pgMsg((d && d.error) || 'Could not generate a key.', false);
+}
+function copyPaymentKey() {
+  const t = (document.getElementById('pg-newkey') || {}).textContent || '';
+  if (navigator.clipboard && t) navigator.clipboard.writeText(t).then(() => _pgMsg('Key copied.', true), () => _pgMsg('Select the key and copy it manually.', false));
 }
 async function savePaymentMerchant() {
   const name = document.getElementById('pg-m-name').value.trim();
@@ -15097,11 +15132,7 @@ async function savePaymentGateway() {
   if (!gateway) { _pgMsg('Pick a gateway first.', false); return; }
   if (btn) btn.disabled = true;
   _pgMsg('Saving…');
-  const d = await apiFetch('/api/admin/payment-gateway', 'POST', {
-    gateway,
-    kfspay_base_url: document.getElementById('pg-kfs-url').value.trim(),
-    kfspay_api_key: document.getElementById('pg-kfs-key').value.trim(),
-  });
+  const d = await apiFetch('/api/admin/payment-gateway', 'POST', { gateway });
   if (btn) btn.disabled = false;
   if (d && d.success) { _pgMsg('Saved. New payments now use ' + (gateway === 'kfspay' ? 'KFS Pay' : 'Razorpay') + '.', true); loadPaymentGatewayAdmin(); }
   else _pgMsg((d && d.error) || 'Could not save.', false);
@@ -15110,10 +15141,7 @@ async function testPaymentGateway() {
   const btn = document.querySelector('[data-action="testPaymentGateway"]');
   if (btn) btn.disabled = true;
   _pgMsg('Contacting KFS Pay…');
-  const d = await apiFetch('/api/admin/payment-gateway/test', 'POST', {
-    kfspay_base_url: document.getElementById('pg-kfs-url').value.trim(),
-    kfspay_api_key: document.getElementById('pg-kfs-key').value.trim(),
-  });
+  const d = await apiFetch('/api/admin/payment-gateway/test', 'POST', {});
   if (btn) btn.disabled = false;
   if (d && d.ok) _pgMsg('Connection works · ' + d.ms + ' ms', true);
   else _pgMsg((d && d.error) || 'Could not reach KFS Pay.', false);
