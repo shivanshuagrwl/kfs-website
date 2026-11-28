@@ -3610,6 +3610,7 @@ async function loadAdminData(name) {
       updateEmailPreview();
       // Load custom tags
       loadTagsUI(settings);
+      loadPaymentGatewayAdmin();
     }
   }
   else if (name==='admins') {
@@ -8140,7 +8141,7 @@ function adminDownloadReceipt(donor) {
     <div class="dt-row"><span class="dt-label">Payment ID</span><span class="dt-val">${paymentId}</span></div>
     <div class="dt-row"><span class="dt-label">Order ID</span><span class="dt-val">${orderId}</span></div>
     <div class="dt-row"><span class="dt-label">Date</span><span class="dt-val" style="font-family:inherit">${dtStr}</span></div>
-    <div class="dt-row"><span class="dt-label">Method</span><span class="dt-val" style="font-family:inherit">Razorpay (UPI / Card / Net Banking)</span></div>
+    <div class="dt-row"><span class="dt-label">Method</span><span class="dt-val" style="font-family:inherit">${String(orderId||'').startsWith('kfs_') ? 'KFS Pay (UPI)' : 'Razorpay (UPI / Card / Net Banking)'}</span></div>
     <div class="dt-row"><span class="dt-label">Status</span><span class="dt-val status">PAID <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle"><polyline points="20 6 9 17 4 12"/></svg></span></div>
   </div>
 
@@ -10079,7 +10080,7 @@ async function rfStartPayment(section) {
   //   1. Already executed → typeof Razorpay !== 'undefined' → skip
   //   2. Tag present but still fetching (slow network) → await its events
   //   3. Tag absent entirely → inject a new one and await it
-  if (typeof Razorpay === 'undefined') {
+  if (typeof Razorpay === 'undefined' && !(window.KfsPay && await window.KfsPay.isActive())) {
     await new Promise((resolve, reject) => {
       const existing = document.querySelector('script[src*="checkout.razorpay.com"]');
       if (existing) {
@@ -10145,7 +10146,7 @@ async function rfStartPayment(section) {
       if (typeof val === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val.trim())) { prefillEmail = val.trim(); break; }
     }
 
-    const rzp = new Razorpay({
+    const rzp = new (window.kfsGatewayCtor ? window.kfsGatewayCtor(orderData) : Razorpay)({
       key: key_id,
       amount: amount_paise,
       currency: 'INR',
@@ -10680,7 +10681,7 @@ async function sfStartPayment(section) {
   const prevPayErr = document.getElementById('sf-payment-error');
   if (prevPayErr) prevPayErr.style.display = 'none';
 
-  if (typeof Razorpay === 'undefined') {
+  if (typeof Razorpay === 'undefined' && !(window.KfsPay && await window.KfsPay.isActive())) {
     try {
       await new Promise((resolve, reject) => {
         const existing = document.querySelector('script[src*="checkout.razorpay.com"]');
@@ -10742,7 +10743,7 @@ async function sfStartPayment(section) {
       if (typeof val === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val.trim())) { prefillEmail = val.trim(); break; }
     }
 
-    const rzp = new Razorpay({
+    const rzp = new (window.kfsGatewayCtor ? window.kfsGatewayCtor(orderData) : Razorpay)({
       key: key_id,
       amount: amount_paise,
       currency: 'INR',
@@ -14820,7 +14821,7 @@ async function submitDonation() {
     }
 
     // Step 2 — Open Razorpay Checkout
-    const rzp = new Razorpay({
+    const rzp = new (window.kfsGatewayCtor ? window.kfsGatewayCtor(orderData) : Razorpay)({
       key:         key_id,
       amount:      amount_paise,
       currency:    'INR',
@@ -14834,7 +14835,7 @@ async function submitDonation() {
       theme: { color: '#f5f5f5' },
       modal: {
         ondismiss: () => {
-          if (btn) { btn.disabled = false; btn.textContent = 'Donate with Razorpay'; }
+          if (btn) { btn.disabled = false; btn.textContent = 'Donate with ' + (window.KfsPay ? window.KfsPay.gatewayName() : 'Razorpay'); }
         },
       },
       handler: async (response) => {
@@ -14859,7 +14860,7 @@ async function submitDonation() {
           const verifyData = await verifyRes.json();
           if (!verifyRes.ok) {
             _donShowError(verifyData.error || 'Payment verification failed. Contact support if amount was deducted.');
-            if (btn) { btn.disabled = false; btn.textContent = 'Donate with Razorpay'; }
+            if (btn) { btn.disabled = false; btn.textContent = 'Donate with ' + (window.KfsPay ? window.KfsPay.gatewayName() : 'Razorpay'); }
             return;
           }
           // Success
@@ -14903,7 +14904,7 @@ async function submitDonation() {
           loadDonStats();
         } catch(e) {
           _donShowError('Network error during verification. Contact us if your amount was deducted.');
-          if (btn) { btn.disabled = false; btn.textContent = 'Donate with Razorpay'; }
+          if (btn) { btn.disabled = false; btn.textContent = 'Donate with ' + (window.KfsPay ? window.KfsPay.gatewayName() : 'Razorpay'); }
         }
       },
     });
@@ -14912,7 +14913,7 @@ async function submitDonation() {
 
   } catch(e) {
     _donShowError('Something went wrong. Please try again.');
-    if (btn) { btn.disabled = false; btn.textContent = 'Donate with Razorpay'; }
+    if (btn) { btn.disabled = false; btn.textContent = 'Donate with ' + (window.KfsPay ? window.KfsPay.gatewayName() : 'Razorpay'); }
   }
 }
 
@@ -15036,6 +15037,86 @@ function togglePasswordVisibility() {
   const ec = document.getElementById('eye-closed');
   if (eo) eo.style.display = open ? 'none' : 'block';
   if (ec) ec.style.display = open ? 'block' : 'none';
+}
+
+// ── Payment gateway (Razorpay / KFS Pay) — master admin only ─────────────────
+function _pgMsg(text, ok) {
+  const m = document.getElementById('pg-msg');
+  if (!m) return;
+  m.style.color = ok === true ? '#34c759' : ok === false ? '#ff453a' : 'var(--grey)';
+  m.textContent = text || '';
+}
+function _pgSync() {
+  const sel = (document.querySelector('input[name="pg-gateway"]:checked') || {}).value;
+  document.querySelectorAll('.pg-card').forEach(c => c.classList.toggle('is-on', c.dataset.gw === sel));
+  const f = document.getElementById('pg-kfs-fields');
+  if (f) f.classList.toggle('is-dim', sel !== 'kfspay');
+}
+async function loadPaymentGatewayAdmin() {
+  const sec = document.getElementById('pg-section');
+  if (!sec) return;
+  if (!(window._currentAdmin && window._currentAdmin.role === 'master')) { sec.hidden = true; return; }
+  const d = await apiFetch('/api/admin/payment-gateway');
+  if (!d || d.error) { sec.hidden = true; return; }
+  sec.hidden = false;
+  const rz = document.getElementById('pg-gw-razorpay'), kf = document.getElementById('pg-gw-kfspay');
+  rz.checked = d.gateway === 'razorpay'; kf.checked = d.gateway === 'kfspay';
+  rz.disabled = !d.razorpay_ready;
+  document.getElementById('pg-rzp-status').textContent = d.razorpay_ready ? (d.razorpay_test ? 'Keys found · test mode' : 'Keys found · live') : 'Keys missing on server';
+  document.getElementById('pg-kfs-status').textContent = d.kfspay.key_set ? 'Connected · key ' + d.kfspay.key_hint : 'Not set up yet';
+  document.getElementById('pg-kfs-url').value = d.kfspay.base_url || '';
+  const k = document.getElementById('pg-kfs-key');
+  k.value = ''; k.placeholder = d.kfspay.key_set ? '(saved — enter a new key to replace)' : 'upk_live_…';
+  sec.querySelectorAll('input[name="pg-gateway"]').forEach(r => { r.onchange = _pgSync; });
+  _pgSync();
+  const mer = document.getElementById('pg-merchant');
+  if (mer) {
+    mer.hidden = !d.kfspay.key_set;
+    if (d.kfspay.key_set) {
+      const m = await apiFetch('/api/admin/payment-gateway/merchant');
+      if (m && !m.error) { document.getElementById('pg-m-name').value = m.name; document.getElementById('pg-m-upi').value = m.upi; }
+      else _pgMsg((m && m.error) || 'Could not load the receiving account.', false);
+    }
+  }
+}
+async function savePaymentMerchant() {
+  const name = document.getElementById('pg-m-name').value.trim();
+  const upi = document.getElementById('pg-m-upi').value.trim();
+  if (!confirm('Send all new payments to ' + upi + '?')) return;
+  const btn = document.querySelector('[data-action="savePaymentMerchant"]');
+  if (btn) btn.disabled = true;
+  _pgMsg('Saving…');
+  const d = await apiFetch('/api/admin/payment-gateway/merchant', 'POST', { name, upi });
+  if (btn) btn.disabled = false;
+  if (d && d.success) _pgMsg('Receiving account updated.', true);
+  else _pgMsg((d && d.error) || 'Could not save.', false);
+}
+async function savePaymentGateway() {
+  const btn = document.querySelector('[data-action="savePaymentGateway"]');
+  const gateway = (document.querySelector('input[name="pg-gateway"]:checked') || {}).value;
+  if (!gateway) { _pgMsg('Pick a gateway first.', false); return; }
+  if (btn) btn.disabled = true;
+  _pgMsg('Saving…');
+  const d = await apiFetch('/api/admin/payment-gateway', 'POST', {
+    gateway,
+    kfspay_base_url: document.getElementById('pg-kfs-url').value.trim(),
+    kfspay_api_key: document.getElementById('pg-kfs-key').value.trim(),
+  });
+  if (btn) btn.disabled = false;
+  if (d && d.success) { _pgMsg('Saved. New payments now use ' + (gateway === 'kfspay' ? 'KFS Pay' : 'Razorpay') + '.', true); loadPaymentGatewayAdmin(); }
+  else _pgMsg((d && d.error) || 'Could not save.', false);
+}
+async function testPaymentGateway() {
+  const btn = document.querySelector('[data-action="testPaymentGateway"]');
+  if (btn) btn.disabled = true;
+  _pgMsg('Contacting KFS Pay…');
+  const d = await apiFetch('/api/admin/payment-gateway/test', 'POST', {
+    kfspay_base_url: document.getElementById('pg-kfs-url').value.trim(),
+    kfspay_api_key: document.getElementById('pg-kfs-key').value.trim(),
+  });
+  if (btn) btn.disabled = false;
+  if (d && d.ok) _pgMsg('Connection works · ' + d.ms + ' ms', true);
+  else _pgMsg((d && d.error) || 'Could not reach KFS Pay.', false);
 }
 
 // ── Core dispatcher ───────────────────────────────────────────────────────────
