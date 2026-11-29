@@ -9715,6 +9715,7 @@ app.post("/api/events/:id/form/submit", strictWriteLimit, upload.any(), async (r
   if (holdOrder) {
     const hold = await saveKfsHold({
       orderId: holdOrder.orderId,
+      scope: "evt",
       eventId: req.params.id,
       formId: form.id,
       answers: finalAnswers,
@@ -10333,6 +10334,45 @@ app.post("/api/forms/:slug/create-order", standaloneFormPaymentLimit, csrfProtec
 });
 
 // PUBLIC: Submit a response to a standalone form
+// Stores a standalone-form response and sends its confirmation and bill. Shared by the normal paid
+// path and by KFS Pay confirmation of a held submission.
+async function commitStandaloneResponse({ formId, formTitle, questions, targetEmailQuestionId, finalAnswers, paymentRecord }) {
+  const { data: response, error: insertErr } = await supabase
+    .from("standalone_form_responses")
+    .insert([{ form_id: formId, answers: JSON.stringify(finalAnswers), submitted_at: new Date().toISOString(), ...(paymentRecord || {}) }])
+    .select()
+    .single();
+  if (insertErr) return { error: insertErr };
+  if (global.__ksLive) global.__ksLive.notify("form", formId);
+
+  try {
+    const toEmail = pickTargetEmail(questions, finalAnswers, targetEmailQuestionId);
+    const nameQ = questions.find((q) => ["text", "textarea"].includes(q.type) && /\bname\b/i.test(q.label || ""));
+    const toName = nameQ ? (finalAnswers[nameQ.id] || "").trim() : null;
+    if (toEmail) {
+      sendConfirmationEmail({ toEmail, toName, eventTitle: formTitle || "", eventDate: null, eventVenue: null, eventId: null })
+        .catch((e) => console.error("[email] standalone form confirmation failed:", e.message));
+      if (paymentRecord) {
+        sendPaymentBill({
+          type: "REGISTRATION",
+          donorId: null,
+          recipientEmail: toEmail,
+          recipientName: toName,
+          isAnonymous: false,
+          cause: formTitle || "Form Submission",
+          amountPaise: paymentRecord.amount_paise,
+          paymentId: paymentRecord.razorpay_payment_id,
+          orderId: paymentRecord.razorpay_order_id,
+          paymentDateTime: paymentRecord.payment_verified_at,
+        }).catch((e) => console.error("[standalone-form/submit] payment bill email failed:", e.message));
+      }
+    }
+  } catch (e) {
+    console.error("[email] standalone form pre-send error:", e.message);
+  }
+  return { response };
+}
+
 app.post("/api/forms/:slug/submit", strictWriteLimit, upload.any(), async (req, res) => {
   const { data: form, error: formErr } = await supabasePublic
     .from("standalone_forms")
@@ -10365,10 +10405,12 @@ app.post("/api/forms/:slug/submit", strictWriteLimit, upload.any(), async (req, 
   }
 
   let paymentRecord = null;
+  let holdOrder = null; // KFS Pay: UTR sent, bank credit not confirmed yet
   if (requiredAmountPaise > 0) {
     let payment = null;
     try { payment = JSON.parse(req.body.payment || "null"); } catch {}
-    const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = payment || {};
+    // Browser sends these as top-level fields; accept either shape
+    const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = payment || req.body || {};
     if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature)
       return res.status(402).json({ error: "Payment is required to complete this submission." });
     if (isKfsOrderId(razorpay_order_id)) {
@@ -10384,8 +10426,9 @@ app.post("/api/forms/:slug/submit", strictWriteLimit, upload.any(), async (req, 
         console.warn("[standalone-form/submit] KFS Pay verify failed:", e.message);
         return res.status(502).json({ error: "Could not verify payment. Please try again in a moment." });
       }
-      if (!v.ok) return res.status(402).json({ error: v.error });
-      paymentRecord = {
+      if (v.pending) holdOrder = { orderId: v.orderId, utr: v.utr, amountPaise: requiredAmountPaise };
+      else if (!v.ok) return res.status(402).json({ error: v.error });
+      if (!v.pending) paymentRecord = {
         amount_paise: requiredAmountPaise,
         razorpay_order_id: v.orderId,
         razorpay_payment_id: v.paymentId,
@@ -10448,44 +10491,31 @@ app.post("/api/forms/:slug/submit", strictWriteLimit, upload.any(), async (req, 
   }
   const finalAnswers = { ...answers, ...imageUrls };
 
-  const { data: response, error: insertErr } = await supabase
-    .from("standalone_form_responses")
-    .insert([{ form_id: form.id, answers: JSON.stringify(finalAnswers), submitted_at: new Date().toISOString(), ...(paymentRecord || {}) }])
-    .select()
-    .single();
-  if (insertErr) return res.status(500).json({ error: "Internal server error" });
-  if (global.__ksLive) global.__ksLive.notify("form", form.id);
-
-  // Confirmation email — non-blocking, never fails the response.
-  try {
-    const toEmail = pickTargetEmail(questions, finalAnswers, targetEmailQuestionId);
-    const nameQ = questions.find((q) => ["text", "textarea"].includes(q.type) && /\bname\b/i.test(q.label || ""));
-    const toName = nameQ ? (finalAnswers[nameQ.id] || "").trim() : null;
-
-    if (toEmail) {
-      sendConfirmationEmail({ toEmail, toName, eventTitle: form.title || "", eventDate: null, eventVenue: null, eventId: null })
-        .catch((e) => console.error("[email] standalone form confirmation failed:", e.message));
-
-      if (paymentRecord) {
-        sendPaymentBill({
-          type: "REGISTRATION",
-          donorId: null,
-          recipientEmail: toEmail,
-          recipientName: toName,
-          isAnonymous: false,
-          cause: form.title || "Form Submission",
-          amountPaise: paymentRecord.amount_paise,
-          paymentId: paymentRecord.razorpay_payment_id,
-          orderId: paymentRecord.razorpay_order_id,
-          paymentDateTime: paymentRecord.payment_verified_at,
-        }).catch((e) => console.error("[standalone-form/submit] payment bill email failed:", e.message));
-      }
-    }
-  } catch (e) {
-    console.error("[email] standalone form pre-send error:", e.message);
+  // Payment still awaiting confirmation: record the submission as a pending hold. The buyer gets
+  // a thank-you screen; an admin verifies it, and only then is the response written and billed.
+  if (holdOrder) {
+    const hold = await saveKfsHold({
+      orderId: holdOrder.orderId,
+      scope: "sf",
+      formId: form.id,
+      answers: finalAnswers,
+      targetEmail: pickTargetEmail(questions, finalAnswers, targetEmailQuestionId) || null,
+      amountPaise: holdOrder.amountPaise,
+      utr: holdOrder.utr,
+    });
+    if (!hold)
+      return res.status(503).json({ error: "Could not save your submission. Please try again in a moment." });
+    const nowStatus = await checkKfsHold(hold);
+    if (nowStatus === "confirmed")
+      return res.json({ success: true, amount_paise: holdOrder.amountPaise });
+    return res.status(202).json({ success: true, pending: true, status: "verifying", amount_paise: holdOrder.amountPaise });
   }
 
-  res.json({ success: true, id: response.id, amount_paise: paymentRecord?.amount_paise || 0 });
+  const committed = await commitStandaloneResponse({
+    formId: form.id, formTitle: form.title, questions, targetEmailQuestionId, finalAnswers, paymentRecord,
+  });
+  if (committed.error) return res.status(500).json({ error: "Internal server error" });
+  res.json({ success: true, id: committed.response.id, amount_paise: paymentRecord?.amount_paise || 0 });
 });
 
 
@@ -13487,29 +13517,29 @@ const kfsPollLimit = rateLimit({
 });
 
 // ── KFS Pay holds ────────────────────────────────────────────────────────────
-// A registration whose UTR was sent but whose bank credit isn't confirmed yet is kept in
-// kfs_pending_registrations, NOT in form_responses. Nothing is issued (no ticket, QR, bill or
-// mail) until KFS Pay confirms the payment. Confirmation arrives from the bank SMS hook, the
-// admin "Received" button, or the periodic reconcile below, whichever comes first. Every path
-// claims the hold atomically, so a registration is written exactly once.
+// Flow: the buyer pays. Auto-confirm works only inside the first 2 minutes (bank SMS / notification).
+// After that the buyer sends the UTR and the submission is recorded as a pending hold in
+// kfs_pending_registrations, not in the response tables. The buyer sees a "thank you" screen.
+// An admin verifies it in Site Admin > Payment Gateway > Pending verification. Verify confirms the
+// payment at KFS Pay, and the hook below writes the response and sends the bill (plus the ticket
+// for events). Reject sends a "payment failed, please retry" mail and deletes the hold.
+// Every path claims the hold atomically, so a response is written exactly once.
 const KFS_HOLD_TABLE = "kfs_pending_registrations";
-const KFS_HOLD_HOURS = 48;
 
-async function saveKfsHold({ orderId, eventId, formId, answers, targetEmail, amountPaise, utr }) {
-  const nowIso = new Date().toISOString();
+async function saveKfsHold({ orderId, scope, eventId, formId, answers, targetEmail, amountPaise, utr }) {
   const { data, error } = await supabase
     .from(KFS_HOLD_TABLE)
     .upsert([{
       order_id: orderId,
-      event_id: String(eventId),
+      scope,
+      event_id: eventId ? String(eventId) : null,
       form_id: String(formId),
       status: "pending",
       answers: JSON.stringify(answers),
       target_email: targetEmail,
       amount_paise: amountPaise,
       utr: utr || null,
-      hold_expires_at: new Date(Date.now() + KFS_HOLD_HOURS * 3600e3).toISOString(),
-      updated_at: nowIso,
+      updated_at: new Date().toISOString(),
     }], { onConflict: "order_id" })
     .select()
     .single();
@@ -13517,8 +13547,8 @@ async function saveKfsHold({ orderId, eventId, formId, answers, targetEmail, amo
   return data;
 }
 
-// Claim a hold and write its registration. Returns the response row, or null when it was already
-// claimed or the write failed (then the hold goes back to pending so the reconcile retries it).
+// Claim a hold and write its response. Returns the response row, or null when already claimed or
+// the write failed (the hold then goes back to pending so an admin can retry).
 async function finalizeKfsHold(orderId, utr) {
   const { data: claimed, error } = await supabase
     .from(KFS_HOLD_TABLE)
@@ -13529,15 +13559,41 @@ async function finalizeKfsHold(orderId, utr) {
     .maybeSingle();
   if (error || !claimed) return null;
   try {
+    const isSf = claimed.scope === "sf";
     // Idempotent: never write a second response for the same payment
     const { data: dupe } = await supabase
-      .from("form_responses").select("id").eq("razorpay_order_id", orderId).maybeSingle();
+      .from(isSf ? "standalone_form_responses" : "form_responses")
+      .select("id").eq("razorpay_order_id", orderId).maybeSingle();
     if (dupe) return dupe;
+
+    const answers = JSON.parse(claimed.answers || "{}");
+    const paymentRecord = {
+      amount_paise: claimed.amount_paise,
+      razorpay_order_id: claimed.order_id,
+      razorpay_payment_id: claimed.utr ? "kfs_utr_" + claimed.utr : claimed.order_id,
+      razorpay_signature: "kfspay",
+      payment_verified_at: new Date().toISOString(),
+    };
+
+    if (isSf) {
+      const { data: form } = await supabase
+        .from("standalone_forms").select("id,title,questions").eq("id", claimed.form_id).maybeSingle();
+      if (!form) throw new Error("form not found");
+      const { sections, targetEmailQuestionId } = parseFormSchema(form.questions);
+      const { questions } = computeSectionPath(sections, answers);
+      const out = await commitStandaloneResponse({
+        formId: form.id, formTitle: form.title, questions, targetEmailQuestionId,
+        finalAnswers: answers, paymentRecord,
+      });
+      if (out.error) throw new Error(out.error.message || "insert failed");
+      console.log(`[kfs-hold] confirmed ${orderId} -> form response ${out.response.id}`);
+      return out.response;
+    }
+
     const { data: form } = await supabase
       .from("event_forms").select("id,questions,issues_ticket").eq("id", claimed.form_id).maybeSingle();
     if (!form) throw new Error("form not found");
     const { sections, targetEmailQuestionId } = parseFormSchema(form.questions);
-    const answers = JSON.parse(claimed.answers || "{}");
     const { questions } = computeSectionPath(sections, answers);
     const out = await commitFormResponse({
       eventId: claimed.event_id,
@@ -13546,13 +13602,7 @@ async function finalizeKfsHold(orderId, utr) {
       questions,
       targetEmailQuestionId,
       finalAnswers: answers,
-      paymentRecord: {
-        amount_paise: claimed.amount_paise,
-        razorpay_order_id: claimed.order_id,
-        razorpay_payment_id: claimed.utr ? "kfs_utr_" + claimed.utr : claimed.order_id,
-        razorpay_signature: "kfspay",
-        payment_verified_at: new Date().toISOString(),
-      },
+      paymentRecord,
     });
     if (out.error) throw new Error(out.error.message || "insert failed");
     console.log(`[kfs-hold] confirmed ${orderId} -> response ${out.response.id}`);
@@ -13560,12 +13610,12 @@ async function finalizeKfsHold(orderId, utr) {
   } catch (e) {
     await supabase.from(KFS_HOLD_TABLE)
       .update({ status: "pending", updated_at: new Date().toISOString() }).eq("order_id", orderId);
-    console.error("[kfs-hold] finalize failed, will retry:", e.message);
+    console.error("[kfs-hold] finalize failed, kept pending:", e.message);
     return null;
   }
 }
 
-// Ask KFS Pay where a hold stands and act on it. Returns the status we now believe.
+// Called right after a hold is saved: if the payment was confirmed in the meantime, finish it now.
 async function checkKfsHold(hold) {
   try {
     const cfg = await getPaymentConfig();
@@ -13575,7 +13625,6 @@ async function checkKfsHold(hold) {
       const done = await finalizeKfsHold(hold.order_id, p.utr);
       return done ? "confirmed" : hold.status;
     }
-    if (p.status === "rejected") { await markKfsHoldRejected(hold.order_id); }
     return hold.status;
   } catch (e) {
     console.warn("[kfs-hold] status check failed:", e.message);
@@ -13583,16 +13632,19 @@ async function checkKfsHold(hold) {
   }
 }
 
+// Reject: tell the buyer, then delete the entry
 async function markKfsHoldRejected(orderId) {
   const { data: h } = await supabase
-    .from(KFS_HOLD_TABLE)
-    .update({ status: "rejected", updated_at: new Date().toISOString() })
+    .from(KFS_HOLD_TABLE).select("*")
     .eq("order_id", orderId).eq("status", "pending")
-    .select().maybeSingle();
-  if (h) await sendKfsRejectionEmail(h).catch((e) => console.error("[kfs-hold] reject mail failed:", e.message));
+    .maybeSingle();
+  if (!h) return;
+  await sendKfsRejectionEmail(h).catch((e) => console.error("[kfs-hold] reject mail failed:", e.message));
+  await supabase.from(KFS_HOLD_TABLE).delete().eq("order_id", orderId);
+  console.log(`[kfs-hold] rejected and removed ${orderId}`);
 }
 
-// Gateway callbacks (called by kfspay/gateway.js, in-process)
+// Gateway callbacks (kfspay/gateway.js, in-process)
 async function onKfsPaymentPaid(p) {
   if (!p || p.test) return;
   await finalizeKfsHold("kfs_" + p.id, p.utr);
@@ -13602,7 +13654,22 @@ async function onKfsPaymentRejected(p) {
   await markKfsHoldRejected("kfs_" + p.id);
 }
 
-// Tell the buyer their payment could not be matched and their seat is released
+// Title of the event or form a hold belongs to (for the admin list and mails)
+async function kfsHoldTitles(rows) {
+  const out = {};
+  const evIds = [...new Set(rows.filter((r) => r.scope !== "sf" && r.event_id).map((r) => r.event_id))];
+  const sfIds = [...new Set(rows.filter((r) => r.scope === "sf").map((r) => r.form_id))];
+  if (evIds.length) {
+    const { data } = await supabase.from("events").select("id,title").in("id", evIds);
+    (data || []).forEach((e) => (out["evt:" + e.id] = e.title));
+  }
+  if (sfIds.length) {
+    const { data } = await supabase.from("standalone_forms").select("id,title").in("id", sfIds);
+    (data || []).forEach((f) => (out["sf:" + f.id] = f.title));
+  }
+  return out;
+}
+
 async function sendKfsRejectionEmail(h) {
   if (!h.target_email) return;
   const { data: rows } = await supabase.from("settings").select("key,value")
@@ -13610,49 +13677,71 @@ async function sendKfsRejectionEmail(h) {
   const s = {};
   (rows || []).forEach((r) => (s[r.key] = r.value));
   if (!s.brevo_api_key) { console.warn("[kfs-hold] Brevo key missing, rejection mail skipped"); return; }
-  const { data: ev } = await supabase.from("events").select("title").eq("id", h.event_id).maybeSingle();
-  const title = ev?.title || "the event";
+  const titles = await kfsHoldTitles([h]);
+  const title = titles[(h.scope === "sf" ? "sf:" + h.form_id : "evt:" + h.event_id)] || "your submission";
   const text =
-    `Hi,\n\nWe could not match your payment for ${title} (UTR ${h.utr || "not provided"}) to a credit in our account, ` +
-    `so your registration is not confirmed and your seat has been released.\n\n` +
-    `If you did pay, reply to this email with your UPI app's payment reference and the KFS team will sort it out. ` +
-    `Otherwise, please register again.\n\nWarm regards,\nKFS - KIIT Film Society`;
+    `Hi,\n\nWe could not confirm your payment for ${title}, so your submission has not been recorded.\n\n` +
+    `Please try again. If money was debited from your account, reply to this email with your UPI reference ` +
+    `and we will look into it.\n\nWarm regards,\nKFS - KIIT Film Society`;
   const r = await fetch("https://api.brevo.com/v3/smtp/email", {
     method: "POST",
     headers: { accept: "application/json", "api-key": s.brevo_api_key, "content-type": "application/json" },
     body: JSON.stringify({
       sender: { name: s.smtp_from_name || "KFS - KIIT Film Society", email: "noreply@kiitfilmsociety.in" },
       to: [{ email: h.target_email }],
-      subject: `Payment not confirmed - ${title}`,
+      subject: `Payment failed - ${title}`,
       textContent: text,
     }),
   });
   if (!r.ok) throw new Error(`Brevo API error ${r.status}`);
 }
 
-// Safety net: every few minutes, re-check holds that are still waiting. Catches a missed SMS or
-// callback (for example, a restart between the UTR and the bank credit). Holds past their 48h
-// window are marked expired; a late payment still confirms them through the hook.
-async function reconcileKfsHolds() {
-  const { data: rows, error } = await supabase
-    .from(KFS_HOLD_TABLE).select("*")
+// ADMIN: pending verification list (master only)
+app.get("/api/admin/kfs-holds", masterMiddleware, async (req, res) => {
+  const { data, error } = await supabase
+    .from(KFS_HOLD_TABLE)
+    .select("order_id,scope,event_id,form_id,answers,target_email,amount_paise,utr,created_at")
     .eq("status", "pending")
-    .gte("created_at", new Date(Date.now() - 7 * 864e5).toISOString())
-    .limit(100);
-  if (error || !rows) return;
-  for (const h of rows) {
-    if (new Date(h.hold_expires_at) < new Date()) {
-      await supabase.from(KFS_HOLD_TABLE)
-        .update({ status: "expired", updated_at: new Date().toISOString() })
-        .eq("order_id", h.order_id).eq("status", "pending");
-      continue;
-    }
-    await checkKfsHold(h);
+    .order("created_at", { ascending: false })
+    .limit(200);
+  if (error) return res.status(500).json({ error: "Could not load pending verifications" });
+  const rows = data || [];
+  const titles = await kfsHoldTitles(rows);
+  res.setHeader("Cache-Control", "no-store");
+  res.json({
+    holds: rows.map((h) => {
+      let answers = {};
+      try { answers = JSON.parse(h.answers || "{}"); } catch {}
+      return {
+        order_id: h.order_id,
+        kind: h.scope === "sf" ? "Form" : "Event",
+        title: titles[(h.scope === "sf" ? "sf:" + h.form_id : "evt:" + h.event_id)] || "",
+        email: h.target_email || "",
+        answers,
+        utr: h.utr || "",
+        amount_paise: h.amount_paise,
+        created_at: h.created_at,
+      };
+    }),
+  });
+});
+
+// ADMIN: verify / reject. Both act on the KFS Pay payment; its hook then writes or removes the entry.
+app.post("/api/admin/kfs-holds/:orderId/:action", masterMiddleware, async (req, res) => {
+  const oid = req.params.orderId;
+  if (!KFS_ORDER_RE.test(oid) || !["verify", "reject"].includes(req.params.action))
+    return res.status(400).json({ error: "Bad request" });
+  try {
+    const cfg = await getPaymentConfig();
+    if (!cfg.kfspay.ready) return res.status(503).json({ error: "KFS Pay not configured" });
+    const step = req.params.action === "verify" ? "confirm" : "reject";
+    await kfsRequest(cfg, "POST", "/api/payments/" + oid.slice(4) + "/" + step, {});
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(e.status && e.status < 500 ? e.status : 502).json({ error: e.status && e.status < 500 ? e.message : "Could not update payment" });
   }
-}
-setInterval(() => {
-  reconcileKfsHolds().catch((e) => console.error("[kfs-hold] reconcile failed:", e.message));
-}, 3 * 60 * 1000).unref?.();
+});
+
 
 // PUBLIC: which gateway is active (no secrets)
 app.get("/api/payment-gateway", async (req, res) => {
