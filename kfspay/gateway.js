@@ -6,6 +6,8 @@ module.exports=function createKfsPay(o){
 const supabase=o.supabase,PREFIX=o.prefix||'/kfspay',PUB=(o.publicUrl||'')+PREFIX,DEV=process.env.DEV==='1';
 const ASSETS={'/logo.png':[o.logoPath,'image/png',86400],'/kfspay-qr.js':[o.qrPath,'application/javascript; charset=utf-8',3600]};
 const APP_HTML=path.join(__dirname,'app.html');
+// lifecycle hooks for the host site (onPaid / onRejected). Fire-and-forget: a host error never blocks the gateway.
+const hook=(name,p)=>{const f=o[name];if(typeof f!=='function')return;Promise.resolve().then(()=>f(p)).catch(e=>console.error('[kfspay] '+name+' hook failed:',e.message))};
 const keyMat=()=>{const m=process.env.SETTINGS_ENC_KEY||process.env.JWT_SECRET;if(!m)throw new Error('SETTINGS_ENC_KEY (or JWT_SECRET) must be set');return crypto.createHash('sha256').update('kfspay-data-v1|'+m).digest()};
 const seal=t=>{const iv=crypto.randomBytes(12),c=crypto.createCipheriv('aes-256-gcm',keyMat(),iv);c.setAAD(Buffer.from('kfspay_store'));const ct=Buffer.concat([c.update(t,'utf8'),c.final()]);return 'enc:v1:'+[iv,c.getAuthTag(),ct].map(b=>b.toString('base64url')).join('.')};
 const unseal=t=>{const[iv,tag,ct]=t.slice(7).split('.').map(x=>Buffer.from(x,'base64url')),d=crypto.createDecipheriv('aes-256-gcm',keyMat(),iv);d.setAAD(Buffer.from('kfspay_store'));d.setAuthTag(tag);return Buffer.concat([d.update(ct),d.final()]).toString('utf8')};
@@ -41,7 +43,7 @@ async function fire(p,m,i=0){if(!m.webhook)return;const ts=String(Date.now()),b=
  const sig=crypto.createHmac('sha256',m.secret).update(ts+'.'+b).digest('hex');
  try{const r=await fetch(m.webhook,{method:'POST',headers:{'Content-Type':'application/json','X-UPI-Timestamp':ts,'X-KFS-Mode':p.test?'test':'live','X-UPI-Signature':sig},body:b,redirect:'error',signal:AbortSignal.timeout(8000)});if(!r.ok)throw 0}
  catch{if(i<3)setTimeout(()=>fire(p,m,i+1),[2e3,1e4,6e4][i])}}
-async function markPaid(p){p.status='paid';p.paid_at=new Date().toISOString();await save();fire(p,db.merchants[p.mid]);mail(p,db.merchants[p.mid])}
+async function markPaid(p){p.status='paid';p.paid_at=new Date().toISOString();await save();fire(p,db.merchants[p.mid]);mail(p,db.merchants[p.mid]);hook('onPaid',p)}
 async function mail(p,m){const k=process.env.BREVO_KEY,from=process.env.MAIL_FROM;if(!k||!from)return;
  const to=Object.values(p.meta||{}).find(v=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v));if(!to)return;const e=x=>String(x??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
  const rows=[['Paid to',m.name],['Amount','₹'+p.pay_amount.toFixed(2)],['UTR',p.utr||'-'],['Order',p.order_id||'-'],['Date',new Date(p.paid_at).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})],...Object.entries(p.meta||{})];
@@ -123,7 +125,7 @@ const handler=async(req,res)=>{
  r=P.match(/^\/api\/payments\/([a-f0-9]{16})(\/(confirm|reject))?$/);
  if(r){const p=db.payments[r[1]];if(!mine(p,m)||!!p.test!==!!req._t)return fail(res,404,'Payment not found');view(p);
   if(!r[2]&&req.method==='GET')return send(res,200,pub(p,1));
-  if(req.method==='POST'&&p.status==='submitted'){if(r[3]==='confirm')await markPaid(p);else{p.status='rejected';await save()}return send(res,200,pub(p))}
+  if(req.method==='POST'&&p.status==='submitted'){if(r[3]==='confirm')await markPaid(p);else{p.status='rejected';await save();hook('onRejected',p)}return send(res,200,pub(p))}
   return fail(res,409,'Payment is '+p.status)}
  fail(res,404,'Not found');
 };
