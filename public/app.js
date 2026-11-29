@@ -9287,7 +9287,14 @@ async function openResponseViewer() {
       let answers = {};
       try { answers = JSON.parse(r.answers || '{}'); } catch(e) {}
       const time = r.submitted_at ? new Date(r.submitted_at).toLocaleString('en-GB', { day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit' }) : '';
-      const paidBadge = r.amount_paise > 0
+      const isKfsPending = r.payment_status === 'pending' && String(r.razorpay_order_id || '').startsWith('kfs_');
+      const pendingBadge = isKfsPending
+        ? `<span style="display:inline-flex;align-items:center;gap:4px;padding:3px 9px;background:rgba(240,180,41,.1);border:1px solid rgba(240,180,41,.3);color:#f0b429;border-radius:20px;font-size:10.5px;font-weight:700" title="UTR ${String(r.razorpay_payment_id || '').replace('kfs_utr_', '')}">Pending verification · ₹${Math.round(r.amount_paise / 100).toLocaleString('en-IN')}</span>`
+        : '';
+      const pendingActions = isKfsPending
+        ? `<button class="btn-sm" style="padding:2px 8px;font-size:10.5px" onclick="kfsPendingAct('${r.razorpay_order_id}','verify',this)">Verify</button><button class="btn-sm" style="padding:2px 8px;font-size:10.5px" onclick="kfsPendingAct('${r.razorpay_order_id}','reject',this)">Reject</button>`
+        : '';
+      const paidBadge = isKfsPending ? '' : r.amount_paise > 0
         ? `<span style="display:inline-flex;align-items:center;gap:4px;padding:3px 9px;background:rgba(52,199,89,.1);border:1px solid rgba(52,199,89,.25);color:#34c759;border-radius:20px;font-size:10.5px;font-weight:700" title="${r.razorpay_payment_id || ''}">₹${Math.round(r.amount_paise / 100).toLocaleString('en-IN')} paid</span>`
         : '';
       const editBadge = (r.edit_locked && _fbMode === 'event')
@@ -9308,6 +9315,8 @@ async function openResponseViewer() {
         <div class="fb-rv-row-header">
           <div class="fb-rv-num">${i + 1}</div>
           <div style="display:flex;align-items:center;gap:8px">
+            ${pendingBadge}
+            ${pendingActions}
             ${paidBadge}
             ${editBadge}
             <div class="fb-rv-time">${time}</div>
@@ -9319,6 +9328,23 @@ async function openResponseViewer() {
 
   } catch(e) {
     body.innerHTML = '<div class="fb-rv-empty"><span>Error: ' + e.message + '</span></div>';
+  }
+}
+
+// KFS Pay pending entries: verify or reject from the response list (same endpoints as the Pending verification box).
+async function kfsPendingAct(orderId, action, btn) {
+  if (!orderId) return;
+  if (action === 'reject' && !confirm('Reject this payment? The buyer gets a "payment could not be verified" mail and this entry is deleted.')) return;
+  const label = action === 'verify' ? 'Verify' : 'Reject';
+  if (btn) { btn.disabled = true; btn.textContent = action === 'verify' ? 'Verifying…' : 'Rejecting…'; }
+  try {
+    const out = await apiFetch('/api/admin/kfs-holds/' + encodeURIComponent(orderId) + '/' + action, 'POST', {});
+    if (!out || out.error) throw new Error((out && out.error) || 'Could not update this payment');
+    await new Promise(r => setTimeout(r, 1200)); // the gateway hook confirms the entry in the background
+    openResponseViewer();
+  } catch (e) {
+    alert(e.message);
+    if (btn) { btn.disabled = false; btn.textContent = label; }
   }
 }
 
@@ -10062,6 +10088,17 @@ function rfShowPaymentError(msg) {
   errEl.style.display = 'block';
 }
 
+// Picks the checkout constructor from the server's order. A KFS Pay order must never open Razorpay:
+// if the KFS checkout script failed to load, say so instead of silently falling back.
+function kfsCheckoutCtor(orderData) {
+  if (orderData && orderData.gateway === 'kfspay') {
+    if (typeof window.kfsGatewayCtor !== 'function')
+      throw new Error('KFS Pay checkout did not load. Please refresh the page and try again.');
+    return window.kfsGatewayCtor(orderData);
+  }
+  return Razorpay;
+}
+
 async function rfStartPayment(section) {
   const btn = document.getElementById('rf-submit-btn');
   const origHtml = btn.innerHTML;
@@ -10146,7 +10183,7 @@ async function rfStartPayment(section) {
       if (typeof val === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val.trim())) { prefillEmail = val.trim(); break; }
     }
 
-    const rzp = new (window.kfsGatewayCtor ? window.kfsGatewayCtor(orderData) : Razorpay)({
+    const rzp = new (kfsCheckoutCtor(orderData))({
       key: key_id,
       amount: amount_paise,
       currency: 'INR',
@@ -10172,7 +10209,7 @@ async function rfStartPayment(section) {
     rzp.open();
   } catch (e) {
     console.error('Payment init error:', e);
-    rfShowTransientError('Network error — please try again');
+    rfShowTransientError(/KFS Pay checkout/.test(e.message) ? e.message : 'Network error — please try again');
     btn.disabled = false; btn.innerHTML = origHtml;
   }
 }
@@ -10400,7 +10437,7 @@ async function rfFinalSubmit(paymentPayload) {
   } catch(err) {
     console.error('Form submit error:', err);
     btn.disabled = false;
-    rfShowTransientError('Network error — please try again');
+    rfShowTransientError(/KFS Pay checkout/.test(err.message) ? err.message : 'Network error — please try again');
     if (backBtn) backBtn.style.display = _rfHistory.length ? 'inline-flex' : 'none';
   }
 }
@@ -10769,7 +10806,7 @@ async function sfStartPayment(section) {
       if (typeof val === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val.trim())) { prefillEmail = val.trim(); break; }
     }
 
-    const rzp = new (window.kfsGatewayCtor ? window.kfsGatewayCtor(orderData) : Razorpay)({
+    const rzp = new (kfsCheckoutCtor(orderData))({
       key: key_id,
       amount: amount_paise,
       currency: 'INR',
@@ -10795,7 +10832,7 @@ async function sfStartPayment(section) {
     rzp.open();
   } catch (e) {
     console.error('Payment init error:', e);
-    sfShowTransientError('Network error — please try again');
+    sfShowTransientError(/KFS Pay checkout/.test(e.message) ? e.message : 'Network error — please try again');
     btn.disabled = false; btn.innerHTML = origHtml;
   }
 }
@@ -10894,7 +10931,7 @@ async function sfFinalSubmit(paymentPayload) {
   } catch (err) {
     console.error('Form submit error:', err);
     btn.disabled = false;
-    sfShowTransientError('Network error — please try again');
+    sfShowTransientError(/KFS Pay checkout/.test(err.message) ? err.message : 'Network error — please try again');
     if (backBtn) backBtn.style.display = _sfHistory.length ? 'inline-flex' : 'none';
   }
 }
@@ -14869,7 +14906,7 @@ async function submitDonation() {
     }
 
     // Step 2 — Open Razorpay Checkout
-    const rzp = new (window.kfsGatewayCtor ? window.kfsGatewayCtor(orderData) : Razorpay)({
+    const rzp = new (kfsCheckoutCtor(orderData))({
       key:         key_id,
       amount:      amount_paise,
       currency:    'INR',
