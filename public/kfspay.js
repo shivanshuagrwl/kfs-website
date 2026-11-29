@@ -155,22 +155,26 @@
     stText.textContent = 'Waiting for payment…';
     status.append(dot, stText, timer);
     var more = el('details', 'kp-more');
-    more.innerHTML = '<summary>Paid but not updating?</summary><p class="kp-hint" style="margin:8px 0 0">Open the payment in your UPI app and copy the 12-digit <b>UTR / reference no.</b> We’ll hold your spot, verify it and email you as soon as it’s confirmed.</p><form novalidate><input inputmode="numeric" maxlength="12" autocomplete="off" placeholder="12-digit UTR / reference no." aria-label="UTR reference number"><button type="submit">Submit</button></form><div class="kp-err" role="alert"></div>';
+    more.innerHTML = '<summary>Paid but not updating?</summary><form novalidate><input inputmode="numeric" maxlength="12" autocomplete="off" placeholder="12-digit UTR / reference no." aria-label="UTR reference number"><button type="submit">Submit</button></form><div class="kp-err" role="alert"></div>';
     var form = more.querySelector('form'), utrIn = more.querySelector('input'), utrBtn = more.querySelector('button'), utrErr = more.querySelector('.kp-err');
     pay.append(eyebrow, title, amount, hint, qrWrap, app, status, more);
+    // Auto-confirm window is 90 seconds. After that, open the UTR box so the buyer can submit the reference.
+    timers.push(setTimeout(function () {
+      if (finished || !open) return;
+      more.open = true; stText.textContent = 'Still not confirmed? Enter your 12-digit UTR below';
+    }, 90000));
     sheet.appendChild(pay);
 
-    /* done + held + failed panels */
+    /* done + failed panels */
     var done = el('div', 'kp-panel kp-center', SVG_TICK + '<h3>Payment received</h3><p></p>'); done.hidden = true; done.setAttribute('role', 'status');
     done.querySelector('p').textContent = '₹' + rupees(payPaise) + ' paid. Finishing up…';
-    var hold = el('div', 'kp-panel kp-center', SVG_TICK + '<h3>Reference received</h3><p>We’ll verify your payment and email you as soon as it’s confirmed. You don’t need to pay again.</p>'); hold.hidden = true; hold.setAttribute('role', 'status');
     var fail = el('div', 'kp-panel kp-center', SVG_WARN + '<h3></h3><p></p><button class="kp-btn" type="button">Close</button>'); fail.hidden = true;
-    sheet.append(done, hold, fail);
+    sheet.append(done, fail);
     overlay.appendChild(sheet);
 
     /* lifecycle */
     function swap(panel) {
-      [pay, done, hold, fail].forEach(function (p) { p.hidden = p !== panel; });
+      [pay, done, fail].forEach(function (p) { p.hidden = p !== panel; });
       panel.classList.remove('kp-swap'); void panel.offsetWidth; panel.classList.add('kp-swap');
     }
     function cleanup() {
@@ -185,7 +189,7 @@
       setTimeout(function () {
         overlay.remove();
         try { if (prevFocus && prevFocus.focus) prevFocus.focus(); } catch (e) {}
-        if (paid === 'pending') cfg.onPending && cfg.onPending(); else if (paid) cfg.onPaid && cfg.onPaid(); else cfg.onClose && cfg.onClose();
+        if (paid) cfg.onPaid && cfg.onPaid(); else cfg.onClose && cfg.onClose();
       }, CLOSE_MS);
     }
     function expired() {
@@ -199,11 +203,6 @@
       if (finished) return; cleanup();
       swap(done);
       timers.push(setTimeout(function () { close(true); }, DONE_HOLD_MS));
-    }
-    function held() { // UTR accepted, bank credit not seen yet → continue; the server finishes the order once it's confirmed
-      if (finished) return; cleanup();
-      swap(hold);
-      timers.push(setTimeout(function () { close('pending'); }, 2400));
     }
     function applyStatus(s) {
       if (s === 'paid') return paid();
@@ -244,7 +243,7 @@
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf() },
         body: JSON.stringify({ utr: utrIn.value })
       }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
-        .then(function (res) { if (res.ok) { var st = res.j.status || 'submitted'; applyStatus(st); if (st === 'submitted') held(); } else { utrErr.textContent = res.j.error || 'Could not submit that reference.'; utrBtn.disabled = false; } })
+        .then(function (res) { if (res.ok) applyStatus(res.j.status || 'submitted'); else { utrErr.textContent = res.j.error || 'Could not submit that reference.'; utrBtn.disabled = false; } })
         .catch(function () { utrErr.textContent = 'Network error — try again.'; utrBtn.disabled = false; });
     });
 
@@ -262,12 +261,6 @@
       timer.textContent = order.exp ? mmss(left) : '';
     }
     tick(); tickT = setInterval(tick, 1000);
-    // Bank SMS / UPI alerts can lag. After 2 minutes, ask for the UTR instead of leaving the buyer staring at a spinner.
-    timers.push(setTimeout(function () {
-      if (finished) return;
-      more.hidden = false; more.open = true;
-      more.querySelector('summary').textContent = 'Still not confirmed? Enter your UTR';
-    }, 120000));
     pollT = setTimeout(poll, 1200);
   }
 
@@ -281,10 +274,6 @@
           title: opts.description || 'Payment',
           onPaid: function () {
             // The server re-verifies with KFS Pay; these fields are only carriers for the order id.
-            opts.handler && opts.handler({ razorpay_order_id: order.order_id, razorpay_payment_id: order.order_id, razorpay_signature: 'kfspay' });
-          },
-          onPending: function () {
-            // Same carrier as "paid"; the server sees the payment is still unconfirmed and holds the submission.
             opts.handler && opts.handler({ razorpay_order_id: order.order_id, razorpay_payment_id: order.order_id, razorpay_signature: 'kfspay' });
           },
           onClose: function () { opts.modal && opts.modal.ondismiss && opts.modal.ondismiss(); }
