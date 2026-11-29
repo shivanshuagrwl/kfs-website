@@ -37,7 +37,7 @@ const privHost=h=>/^(localhost|.*\.local|.*\.internal)$/i.test(h)||/^\[?(::1?|f[
 const okHook=u=>{if(!okUrl(u,true))return false;if(DEV)return true;try{return !privHost(new URL(u).hostname)}catch{return false}};
 const fh=new Map();const fLimited=ip=>{const k=ip+Math.floor(Date.now()/6e5),n=(fh.get(k)||0)+1;fh.set(k,n);if(fh.size>5e3)fh.clear();return n>6};
 function mk(m,amt,order_id,note,meta,test,ret){const used=new Set(Object.values(db.payments).filter(x=>x.mid===m.id&&!!x.test===!!test&&['created','submitted'].includes(view(x).status)).map(x=>x.pay_amount||x.amount));let k=0;while(!test&&used.has(Math.round((amt+k/100)*100)/100)&&k<99)k++;if(k>=99)return null;
- const id=rid(8);return db.payments[id]={id,mid:m.id,test:!!test,amount:amt,pay_amount:Math.round((amt+k/100)*100)/100,order_id,note,return_url:ret||'',meta,status:'created',exp:Date.now()+18e5,created:Date.now()}}
+ const id=rid(8);return db.payments[id]={id,mid:m.id,test:!!test,amount:amt,pay_amount:Math.round((amt+k/100)*100)/100,order_id,note,return_url:ret||'',meta,status:'created',exp:Date.now()+18e5,ui_exp:Date.now()+9e4,created:Date.now()}}
 const view=p=>{if(p.status==='created'&&Date.now()>p.exp)p.status='expired';return p};
 async function fire(p,m,i=0){if(!m.webhook)return;const ts=String(Date.now()),b=JSON.stringify({event:p.status==='paid'?'payment.paid':'payment.failed',livemode:!p.test,answers:p.meta,payment_id:p.id,order_id:p.order_id,amount:p.amount,currency:'INR',utr:p.utr,paid_at:p.paid_at});
  const sig=crypto.createHmac('sha256',m.secret).update(ts+'.'+b).digest('hex');
@@ -50,7 +50,7 @@ async function mail(p,m){const k=process.env.BREVO_KEY,from=process.env.MAIL_FRO
  try{await fetch(process.env.MAIL_URL||'https://api.brevo.com/v3/smtp/email',{method:'POST',headers:{'api-key':k,'Content-Type':'application/json'},signal:AbortSignal.timeout(8000),
   body:JSON.stringify({sender:{name:m.name,email:from},to:[{email:to}],subject:(p.test?'[TEST] ':'')+'Payment receipt - '+m.name,htmlContent:'<h2>Payment received ✓</h2><table cellpadding="6">'+rows.map(x=>`<tr><td><b>${e(x[0])}</b></td><td>${e(x[1])}</td></tr>`).join('')+'</table><p>Thank you!</p>'})})}catch{}}
 const mine=(p,m)=>p&&p.mid===m.id;
-const pub=(p,full)=>({mode:p.test?'test':'live',meta:full?p.meta:undefined,id:p.id,merchant:db.merchants[p.mid].name,amount:p.amount,pay_amount:p.pay_amount||p.amount,note:p.note,order_id:p.order_id,status:p.status,utr:p.utr,exp:p.exp,paid_at:p.paid_at,
+const pub=(p,full)=>({mode:p.test?'test':'live',meta:full?p.meta:undefined,id:p.id,merchant:db.merchants[p.mid].name,amount:p.amount,pay_amount:p.pay_amount||p.amount,note:p.note,order_id:p.order_id,status:p.status,utr:p.utr,exp:p.exp,ui_exp:p.ui_exp,paid_at:p.paid_at,
  upi_link:`upi://pay?pa=${encodeURIComponent(db.merchants[p.mid].upi)}&pn=${encodeURIComponent(db.merchants[p.mid].name)}&am=${(p.pay_amount||p.amount).toFixed(2)}&cu=INR&tn=${encodeURIComponent(p.note||p.order_id||'Payment')}&tr=${p.id}`,
  return_url:p.status==='paid'?p.return_url:undefined});
 const handler=async(req,res)=>{
