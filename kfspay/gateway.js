@@ -118,7 +118,7 @@ const handler=async(req,res)=>{
   const clean=t.replace(/(?:avl|avail\w*|total|closing)?\s*bal(?:ance)?[^0-9]{0,15}(?:rs\.?|inr|₹)?\s?[\d,]+(?:\.\d+)?/gi,'');
   const amts=[...clean.matchAll(/(?:rs\.?|inr|₹)\s?([\d,]+(?:\.\d{1,2})?)/gi)].map(x=>Math.round(parseFloat(x[1].replace(/,/g,''))*100)/100);
   const utr=(t.match(/\b\d{12}\b/)||[])[0];
-  const open=Object.values(db.payments).filter(x=>x.mid===m.id&&!x.test&&['created','submitted'].includes(view(x).status)&&amts.includes(x.pay_amount||x.amount));
+  const open=Object.values(db.payments).filter(x=>x.mid===m.id&&!x.test&&['created','submitted'].includes(view(x).status)&&Date.now()-x.created<=12e4&&amts.includes(x.pay_amount||x.amount));
   const p=(utr&&open.find(x=>x.utr===utr))||open[0];
   if(p&&utr&&Object.values(db.payments).some(x=>x.id!==p.id&&x.utr===utr&&x.status==='paid'))return send(res,200,{matched:null,reason:'duplicate utr'});
   if(p){if(utr)p.utr=utr;await markPaid(p);return send(res,200,{matched:p.id})}return send(res,200,{matched:null})}
