@@ -10271,8 +10271,8 @@ function rfVerifyingHtml(amountPaise) {
           <path d="M26 15v12l7 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
       </div>
-      <div class="reg-success-title">Payment verification in progress</div>
-      <div class="reg-success-sub">Your seat is held${amt !== '0' ? ` for your ₹${amt} payment` : ''}. We are matching your UTR with the bank credit. Your ticket and receipt will arrive by email as soon as it is confirmed. You do not need to pay again.</div>
+      <div class="reg-success-title">Thank you</div>
+      <div class="reg-success-sub">We have recorded your payment${amt !== '0' ? ` of ₹${amt}` : ''} and will check it. We will get back to you by email soon.</div>
       <div style="display:flex;justify-content:center;margin-top:24px">
         <button data-action="closeRegForm" style="padding:11px 28px;background:var(--white);color:var(--black);border:none;border-radius:50px;font:inherit;font-size:13px;font-weight:600;cursor:pointer">Close</button>
       </div>
@@ -10803,6 +10803,21 @@ async function sfStartPayment(section) {
 // Called once the section path is fully walked. `paymentPayload` is whatever
 // sfStartPayment's Razorpay handler stashed in _sfPaymentInfo if a paid
 // section was crossed along the way — null for an entirely free form.
+// Standalone form: thank-you state after a UTR is sent (admin verifies later)
+function sfThanksHtml() {
+  return `
+    <div class="reg-success" role="status" aria-live="polite">
+      <div class="reg-success-icon" style="color:#ffb340" aria-hidden="true">
+        <svg width="52" height="52" viewBox="0 0 52 52" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <circle cx="26" cy="26" r="25" stroke="rgba(255,179,64,0.28)" stroke-width="1.5"/>
+          <path d="M26 15v12l7 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </div>
+      <div class="reg-success-title">Thank you</div>
+      <div class="reg-success-sub">We have recorded your submission and payment reference. We will check it and get back to you by email soon.</div>
+    </div>`;
+}
+
 async function sfFinalSubmit(paymentPayload) {
   const btn = document.getElementById('sf-submit-btn');
   const backBtn = document.getElementById('sf-back-btn');
@@ -10824,6 +10839,13 @@ async function sfFinalSubmit(paymentPayload) {
       headers: { 'X-CSRF-Token': _csrfToken || '' },
       body: fd,
     });
+    if (res.status === 202) {
+      document.getElementById('sf-progress').style.display = 'none';
+      document.getElementById('sf-fee-note').style.display = 'none';
+      document.getElementById('sf-submit-row').style.display = 'none';
+      document.getElementById('sf-body').innerHTML = sfThanksHtml();
+      return;
+    }
     if (res.ok) {
       document.getElementById('sf-progress').style.display = 'none';
       document.getElementById('sf-fee-note').style.display = 'none';
@@ -15085,6 +15107,7 @@ async function loadPaymentGatewayAdmin() {
   const d = await apiFetch('/api/admin/payment-gateway');
   if (!d || d.error) { sec.hidden = true; return; }
   sec.hidden = false;
+  loadKfsHolds();
   const on = !!(d.kfspay.activated && d.kfspay.key_set);
   const rz = document.getElementById('pg-gw-razorpay'), kf = document.getElementById('pg-gw-kfspay');
   rz.checked = d.gateway === 'razorpay'; kf.checked = d.gateway === 'kfspay';
@@ -19475,3 +19498,37 @@ async function cvApply() {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();
 })();
+
+// ── Admin: pending verification (Payment Gateway section) ─────────────────
+function kfsHoldEsc(v) { return String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+async function loadKfsHolds() {
+  const box = document.getElementById('kfs-holds'), list = document.getElementById('kfs-holds-list');
+  if (!box || !list) return;
+  const d = await apiFetch('/api/admin/kfs-holds');
+  if (!d || d.error || !Array.isArray(d.holds)) { box.hidden = true; return; }
+  box.hidden = false;
+  if (!d.holds.length) { list.innerHTML = '<div style="font-size:13px;opacity:.7">Nothing pending.</div>'; return; }
+  list.innerHTML = d.holds.map(h => {
+    const fields = Object.entries(h.answers || {})
+      .filter(([, v]) => typeof v === 'string' && !/^https?:\/\//.test(v))
+      .slice(0, 6)
+      .map(([k, v]) => `<div><span style="opacity:.6">${kfsHoldEsc(k)}:</span> ${kfsHoldEsc(v)}</div>`).join('');
+    return `<div style="border-top:1px solid rgba(128,128,128,.25);padding:12px 0;font-size:13px">
+      <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><strong>${kfsHoldEsc(h.title || h.kind)}</strong><span>₹${(Number(h.amount_paise) / 100).toLocaleString('en-IN')}</span></div>
+      <div style="margin:4px 0">UTR: <span style="font-family:ui-monospace,monospace">${kfsHoldEsc(h.utr || '-')}</span></div>
+      <div style="line-height:1.5">${fields}</div>
+      <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
+        <button class="sm" data-kh="verify" data-o="${kfsHoldEsc(h.order_id)}">Verify</button>
+        <button class="sm bad" data-kh="reject" data-o="${kfsHoldEsc(h.order_id)}">Reject</button>
+      </div></div>`;
+  }).join('');
+}
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest && e.target.closest('[data-kh]');
+  if (!b) return;
+  const act = b.dataset.kh;
+  if (act === 'reject' && !confirm('Reject this payment? The buyer gets a "payment failed" mail and the entry is deleted.')) return;
+  b.disabled = true;
+  await apiFetch(`/api/admin/kfs-holds/${encodeURIComponent(b.dataset.o)}/${act}`, 'POST', {});
+  loadKfsHolds();
+});
