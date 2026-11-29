@@ -10259,6 +10259,26 @@ function previewRegImage(input, qid) {
 // null for an entirely free path. Answers/files were already accumulated
 // into _rfAnswers/_rfImageFiles section-by-section as the user moved through
 // the form, so there's nothing left to collect here.
+// Shown when a KFS Pay UTR was sent but the bank credit isn't confirmed yet. The seat is held;
+// the ticket and receipt follow by email once the payment is confirmed.
+function rfVerifyingHtml(amountPaise) {
+  const amt = Math.round(Number(amountPaise || 0) / 100).toLocaleString('en-IN');
+  return `
+    <div class="reg-success" role="status" aria-live="polite">
+      <div class="reg-success-icon" style="color:#ffb340" aria-hidden="true">
+        <svg width="52" height="52" viewBox="0 0 52 52" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <circle cx="26" cy="26" r="25" stroke="rgba(255,179,64,0.28)" stroke-width="1.5"/>
+          <path d="M26 15v12l7 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </div>
+      <div class="reg-success-title">Payment verification in progress</div>
+      <div class="reg-success-sub">Your seat is held${amt !== '0' ? ` for your ₹${amt} payment` : ''}. We are matching your UTR with the bank credit. Your ticket and receipt will arrive by email as soon as it is confirmed. You do not need to pay again.</div>
+      <div style="display:flex;justify-content:center;margin-top:24px">
+        <button data-action="closeRegForm" style="padding:11px 28px;background:var(--white);color:var(--black);border:none;border-radius:50px;font:inherit;font-size:13px;font-weight:600;cursor:pointer">Close</button>
+      </div>
+    </div>`;
+}
+
 async function rfFinalSubmit(paymentPayload) {
   if (!_rfForm || !_rfEventId) return;
 
@@ -10293,6 +10313,12 @@ async function rfFinalSubmit(paymentPayload) {
       if (errEl2) errEl2.style.display = 'none';
       const banner = document.getElementById('rf-test-mode-banner');
       if (banner) banner.remove();
+
+      // KFS Pay: UTR sent, bank credit not confirmed yet. Hold the seat, don't mark as registered.
+      if (res.status === 202 || data.pending) {
+        document.getElementById('rf-body').innerHTML = rfVerifyingHtml(data.amount_paise);
+        return;
+      }
 
       // ── Track event registration in localStorage for Wrapped ──
       try {
