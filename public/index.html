@@ -5375,6 +5375,11 @@ body.light-mode .psw-comment-gate a{color:#111}
 
         <!-- ── SECTION: Payment gateway (master only; shown by loadPaymentGatewayAdmin) ── -->
         <div id="pg-section" hidden>
+          <div id="kfs-holds" hidden style="border:1px solid var(--border);border-radius:14px;padding:14px 16px;margin:0 0 18px">
+            <div style="font-weight:600;margin-bottom:4px">Pending verification</div>
+            <div style="font-size:12px;opacity:.7;margin-bottom:6px">Buyers who sent a UTR after the 2-minute window. Check the UTR in your bank app, then Verify or Reject. Reject sends a "payment failed" mail and deletes the entry.</div>
+            <div id="kfs-holds-list"></div>
+          </div>
         <div class="settings-divider"></div>
         <p class="settings-section-title">Payment Gateway</p>
         <p class="settings-section-desc">Choose how donations and paid registrations collect money. Only one gateway is live at a time; switching affects <strong>new</strong> payments only, and past receipts stay valid.</p>
