@@ -1141,6 +1141,8 @@ const kfsGw = require("./kfspay/gateway")({
   publicUrl: process.env.NODE_ENV === "production" ? "https://kiitfilmsociety.in" : `http://localhost:${PORT}`,
   logoPath: path.join(__dirname, "public", "images", "kfs-logo.png"),
   qrPath: path.join(__dirname, "public", "kfspay-qr.js"),
+  onPaid: (p) => onKfsPaymentPaid(p),
+  onRejected: (p) => onKfsPaymentRejected(p),
 });
 app.use("/kfspay", kfsGw.handler);
 
@@ -9281,247 +9283,16 @@ app.delete(
   },
 );
 
-// PUBLIC: Submit a response to an event registration form
-// Handles multipart/form-data so image files can be uploaded per-question
-app.post("/api/events/:id/form/submit", strictWriteLimit, upload.any(), async (req, res) => {
-  // 1. Verify the form exists and is open
-  let { data: form, error: formErr } = await supabasePublic
-    .from("event_forms")
-    .select("id,is_open,questions,issues_ticket")
-    .eq("event_id", req.params.id)
-    .maybeSingle();
-  if (formErr) {
-    // issues_ticket column may not exist yet (pre-migration) — retry without it.
-    const retry = await supabasePublic
-      .from("event_forms")
-      .select("id,is_open,questions")
-      .eq("event_id", req.params.id)
-      .maybeSingle();
-    form = retry.data;
-    formErr = retry.error;
-  }
-
-  if (formErr || !form)
-    return res.status(404).json({ error: "Form not found" });
-  // Default true when the column doesn't exist yet or was never set —
-  // preserves current behavior (ticket + form response) for every
-  // pre-existing form that hasn't been explicitly switched off.
-  const issuesTicket = form.issues_ticket !== false;
-  if (!form.is_open)
-    return res
-      .status(403)
-      .json({ error: "Registrations are currently closed" });
-
-  // 2. Parse submitted answers
-  let answers = {};
-  try {
-    answers = JSON.parse(req.body.answers || "{}");
-  } catch (e) {
-    return res.status(400).json({ error: "Invalid answers payload" });
-  }
-
-  // 3. Recompute the actual path taken through the form's sections from the
-  //    submitted answers (never trust a client-reported path). `questions`
-  //    below is the flattened set of questions belonging only to the
-  //    sections actually visited — branches not taken are correctly ignored
-  //    for both required-field validation and the fee that's owed.
-  const { sections, targetEmailQuestionId } = parseFormSchema(form.questions);
-  const { questions, requiredAmountPaise } = computeSectionPath(sections, answers);
-
-  for (const q of questions) {
-    if (!q.required) continue;
-    if (q.type === "image") {
-      const hasFile = (req.files || []).some((f) => f.fieldname === q.id);
-      if (!hasFile)
-        return res
-          .status(400)
-          .json({ error: `"${q.label || q.id}" is required` });
-    } else {
-      const val = answers[q.id];
-      const isEmpty =
-        val === undefined ||
-        val === null ||
-        val === "" ||
-        (Array.isArray(val) && val.length === 0);
-      if (isEmpty)
-        return res
-          .status(400)
-          .json({ error: `"${q.label || q.id}" is required` });
-    }
-  }
-
-  // 3a. Payment verification — only when the visited path crossed a paid
-  //     section. The amount is whatever computeSectionPath() determined
-  //     server-side; the client cannot influence it.
-  let paymentRecord = null;
-  if (requiredAmountPaise > 0) {
-    let payment = null;
-    try {
-      payment = JSON.parse(req.body.payment || "null");
-    } catch {}
-    const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = payment || {};
-
-    if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature)
-      return res
-        .status(402)
-        .json({ error: "Payment is required to complete this registration." });
-    if (isKfsOrderId(razorpay_order_id)) {
-      // ── KFS Pay: verified server-to-server, never from browser claims ──
-      const pcfg = await getPaymentConfig();
-      if (!pcfg.kfspay.ready)
-        return res.status(503).json({ error: "Payment gateway not configured." });
-      const { data: kfsExisting } = await supabase
-        .from("form_responses").select("id").eq("razorpay_order_id", razorpay_order_id).maybeSingle();
-      if (kfsExisting) return res.json({ success: true, duplicate: true, id: kfsExisting.id });
-      let v;
-      try {
-        v = await kfsVerifyPayment(pcfg, razorpay_order_id, requiredAmountPaise, "evt", req.params.id);
-      } catch (e) {
-        console.warn("[event-form/submit] KFS Pay verify failed:", e.message);
-        return res.status(502).json({ error: "Could not verify payment. Please try again in a moment." });
-      }
-      if (!v.ok) return res.status(402).json({ error: v.error });
-      paymentRecord = {
-        amount_paise: requiredAmountPaise,
-        razorpay_order_id: v.orderId,
-        razorpay_payment_id: v.paymentId,
-        razorpay_signature: "kfspay",
-        payment_verified_at: new Date().toISOString(),
-      };
-    } else {
-    if (!RAZORPAY_KEY_SECRET)
-      return res.status(503).json({ error: "Payment gateway not configured." });
-
-    // Idempotency — if this order was already recorded, don't double-submit
-    const { data: existingPay } = await supabase
-      .from("form_responses")
-      .select("id")
-      .eq("razorpay_order_id", razorpay_order_id)
-      .maybeSingle();
-    if (existingPay) {
-      return res.json({ success: true, duplicate: true, id: existingPay.id });
-    }
-
-    // HMAC-SHA256 signature check (same scheme as the donation flow)
-    const sigBody = `${razorpay_order_id}|${razorpay_payment_id}`;
-    const expectedSig = crypto
-      .createHmac("sha256", RAZORPAY_KEY_SECRET)
-      .update(sigBody)
-      .digest("hex");
-    let sigValid = false;
-    try {
-      sigValid = crypto.timingSafeEqual(
-        Buffer.from(expectedSig),
-        Buffer.from(razorpay_signature),
-      );
-    } catch {
-      sigValid = false;
-    }
-    if (!sigValid) {
-      console.warn("[event-form/submit] Signature mismatch for order:", razorpay_order_id);
-      supabase.from("payment_failures").insert([{
-        razorpay_order_id,
-        razorpay_payment_id,
-        failure_reason: "invalid_signature_event_registration",
-        ip_address: req.ip,
-        user_agent: req.headers["user-agent"] || null,
-      }]).then(({ error }) => {
-        if (error) console.warn("[event-form/submit] Could not log failure:", error.message);
-      });
-      return res.status(400).json({ error: "Payment verification failed. Signature mismatch." });
-    }
-
-    // Confirm the amount actually paid via Razorpay — never trust the client.
-    let paidAmountPaise = null;
-    try {
-      const auth = Buffer.from(`${RAZORPAY_KEY_ID}:${RAZORPAY_KEY_SECRET}`).toString("base64");
-      const payRes = await fetch(`https://api.razorpay.com/v1/payments/${razorpay_payment_id}`, {
-        headers: { Authorization: `Basic ${auth}` },
-      });
-      const payData = await payRes.json();
-      if (payRes.ok && payData.amount) paidAmountPaise = payData.amount;
-    } catch (e) {
-      console.warn("[event-form/submit] Could not fetch payment amount from Razorpay:", e.message);
-    }
-    if (paidAmountPaise !== null && paidAmountPaise !== requiredAmountPaise) {
-      console.warn(`[event-form/submit] Amount mismatch: expected ${requiredAmountPaise}, paid ${paidAmountPaise}`);
-      return res
-        .status(400)
-        .json({ error: "Payment amount does not match the required registration fee." });
-    }
-
-    paymentRecord = {
-      amount_paise: paidAmountPaise || requiredAmountPaise,
-      razorpay_order_id,
-      razorpay_payment_id,
-      razorpay_signature,
-      payment_verified_at: new Date().toISOString(),
-    };
-    }
-  }
-
-  // 3b. Duplicate check — block if same email or phone already submitted for this event
-  const dedupeTypes = ["email", "phone"];
-  const dedupeKeys = questions
-    .filter((q) => dedupeTypes.includes(q.type))
-    .map((q) => ({ id: q.id, label: q.label || q.type, type: q.type }));
-
-  if (dedupeKeys.length > 0) {
-    // Fetch existing responses for this event
-    const { data: existing } = await _pageAll(() => supabase
-      .from("form_responses")
-      .select("answers")
-      .eq("event_id", req.params.id)
-      .order("id", { ascending: true }));
-
-    for (const key of dedupeKeys) {
-      const submitted = (answers[key.id] || "").trim().toLowerCase();
-      if (!submitted) continue;
-      const isDup = (existing || []).some((row) => {
-        try {
-          const prev = JSON.parse(row.answers || "{}");
-          return (prev[key.id] || "").trim().toLowerCase() === submitted;
-        } catch {
-          return false;
-        }
-      });
-      if (isDup) {
-        const label = key.type === "email" ? "Email" : "Mobile number";
-        return res
-          .status(409)
-          .json({ error: `${label} already registered for this event.` });
-      }
-    }
-  }
-
-  // 4. Upload any image files to Supabase Storage
-  const imageUrls = {};
-  for (const file of req.files || []) {
-    try {
-      const url = await uploadImage(file, `form-responses/${req.params.id}`);
-      imageUrls[file.fieldname] = url;
-    } catch (e) {
-      console.error(
-        "Image upload error for question",
-        file.fieldname,
-        e.message,
-      );
-      return res
-        .status(500)
-        .json({ error: "Image upload failed: " + e.message });
-    }
-  }
-
-  // 5. Merge image URLs into answers
-  const finalAnswers = { ...answers, ...imageUrls };
-
+// Stores a registration response and sends its ticket, confirmation and bill. Shared by the
+// normal paid path and by KFS Pay confirmation of a held registration.
+async function commitFormResponse({ eventId, formId, issuesTicket, questions, targetEmailQuestionId, finalAnswers, paymentRecord }) {
   // 6. Store response — use admin client (service_role) so this works regardless of RLS policy on form_responses
   const { data: response, error: insertErr } = await supabase
     .from("form_responses")
     .insert([
       {
-        event_id: req.params.id,
-        form_id: form.id,
+        event_id: eventId,
+        form_id: formId,
         answers: JSON.stringify(finalAnswers),
         submitted_at: new Date().toISOString(),
         ...(paymentRecord || {}),
@@ -9530,8 +9301,8 @@ app.post("/api/events/:id/form/submit", strictWriteLimit, upload.any(), async (r
     .select()
     .single();
 
-  if (insertErr) return res.status(500).json({ error: "Internal server error" });
-  if (global.__ksLive) global.__ksLive.notify("event", req.params.id);
+  if (insertErr) return { error: insertErr };
+  if (global.__ksLive) global.__ksLive.notify("event", eventId);
 
   // 7. Send confirmation email (non-blocking — never fail the response)
   try {
@@ -9550,7 +9321,7 @@ app.post("/api/events/:id/form/submit", strictWriteLimit, upload.any(), async (r
       const { data: ev } = await supabasePublic
         .from("events")
         .select("id,title,event_date,location,location_link,whatsapp_group_link,is_upcoming")
-        .eq("id", req.params.id)
+        .eq("id", eventId)
         .maybeSingle();
 
       // ── Create event_registrations row + send QR ticket ──────────────────
@@ -9692,6 +9463,281 @@ app.post("/api/events/:id/form/submit", strictWriteLimit, upload.any(), async (r
     console.error("[email] pre-send error:", e.message);
   }
 
+  return { response };
+}
+
+// PUBLIC: Submit a response to an event registration form
+// Handles multipart/form-data so image files can be uploaded per-question
+app.post("/api/events/:id/form/submit", strictWriteLimit, upload.any(), async (req, res) => {
+  // 1. Verify the form exists and is open
+  let { data: form, error: formErr } = await supabasePublic
+    .from("event_forms")
+    .select("id,is_open,questions,issues_ticket")
+    .eq("event_id", req.params.id)
+    .maybeSingle();
+  if (formErr) {
+    // issues_ticket column may not exist yet (pre-migration) — retry without it.
+    const retry = await supabasePublic
+      .from("event_forms")
+      .select("id,is_open,questions")
+      .eq("event_id", req.params.id)
+      .maybeSingle();
+    form = retry.data;
+    formErr = retry.error;
+  }
+
+  if (formErr || !form)
+    return res.status(404).json({ error: "Form not found" });
+  // Default true when the column doesn't exist yet or was never set —
+  // preserves current behavior (ticket + form response) for every
+  // pre-existing form that hasn't been explicitly switched off.
+  const issuesTicket = form.issues_ticket !== false;
+  if (!form.is_open)
+    return res
+      .status(403)
+      .json({ error: "Registrations are currently closed" });
+
+  // 2. Parse submitted answers
+  let answers = {};
+  try {
+    answers = JSON.parse(req.body.answers || "{}");
+  } catch (e) {
+    return res.status(400).json({ error: "Invalid answers payload" });
+  }
+
+  // 3. Recompute the actual path taken through the form's sections from the
+  //    submitted answers (never trust a client-reported path). `questions`
+  //    below is the flattened set of questions belonging only to the
+  //    sections actually visited — branches not taken are correctly ignored
+  //    for both required-field validation and the fee that's owed.
+  const { sections, targetEmailQuestionId } = parseFormSchema(form.questions);
+  const { questions, requiredAmountPaise } = computeSectionPath(sections, answers);
+
+  for (const q of questions) {
+    if (!q.required) continue;
+    if (q.type === "image") {
+      const hasFile = (req.files || []).some((f) => f.fieldname === q.id);
+      if (!hasFile)
+        return res
+          .status(400)
+          .json({ error: `"${q.label || q.id}" is required` });
+    } else {
+      const val = answers[q.id];
+      const isEmpty =
+        val === undefined ||
+        val === null ||
+        val === "" ||
+        (Array.isArray(val) && val.length === 0);
+      if (isEmpty)
+        return res
+          .status(400)
+          .json({ error: `"${q.label || q.id}" is required` });
+    }
+  }
+
+  // 3a. Payment verification — only when the visited path crossed a paid
+  //     section. The amount is whatever computeSectionPath() determined
+  //     server-side; the client cannot influence it.
+  let paymentRecord = null;
+  let holdOrder = null; // KFS Pay: UTR sent, bank credit not confirmed yet
+  if (requiredAmountPaise > 0) {
+    let payment = null;
+    try {
+      payment = JSON.parse(req.body.payment || "null");
+    } catch {}
+    const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = payment || {};
+
+    if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature)
+      return res
+        .status(402)
+        .json({ error: "Payment is required to complete this registration." });
+    if (isKfsOrderId(razorpay_order_id)) {
+      // ── KFS Pay: verified server-to-server, never from browser claims ──
+      const pcfg = await getPaymentConfig();
+      if (!pcfg.kfspay.ready)
+        return res.status(503).json({ error: "Payment gateway not configured." });
+      const { data: kfsExisting } = await supabase
+        .from("form_responses").select("id").eq("razorpay_order_id", razorpay_order_id).maybeSingle();
+      if (kfsExisting) return res.json({ success: true, duplicate: true, id: kfsExisting.id });
+      let v;
+      try {
+        v = await kfsVerifyPayment(pcfg, razorpay_order_id, requiredAmountPaise, "evt", req.params.id);
+      } catch (e) {
+        console.warn("[event-form/submit] KFS Pay verify failed:", e.message);
+        return res.status(502).json({ error: "Could not verify payment. Please try again in a moment." });
+      }
+      if (v.pending) holdOrder = { orderId: v.orderId, utr: v.utr, amountPaise: requiredAmountPaise };
+      else if (!v.ok) return res.status(402).json({ error: v.error });
+      if (!v.pending) paymentRecord = {
+        amount_paise: requiredAmountPaise,
+        razorpay_order_id: v.orderId,
+        razorpay_payment_id: v.paymentId,
+        razorpay_signature: "kfspay",
+        payment_verified_at: new Date().toISOString(),
+      };
+    } else {
+    if (!RAZORPAY_KEY_SECRET)
+      return res.status(503).json({ error: "Payment gateway not configured." });
+
+    // Idempotency — if this order was already recorded, don't double-submit
+    const { data: existingPay } = await supabase
+      .from("form_responses")
+      .select("id")
+      .eq("razorpay_order_id", razorpay_order_id)
+      .maybeSingle();
+    if (existingPay) {
+      return res.json({ success: true, duplicate: true, id: existingPay.id });
+    }
+
+    // HMAC-SHA256 signature check (same scheme as the donation flow)
+    const sigBody = `${razorpay_order_id}|${razorpay_payment_id}`;
+    const expectedSig = crypto
+      .createHmac("sha256", RAZORPAY_KEY_SECRET)
+      .update(sigBody)
+      .digest("hex");
+    let sigValid = false;
+    try {
+      sigValid = crypto.timingSafeEqual(
+        Buffer.from(expectedSig),
+        Buffer.from(razorpay_signature),
+      );
+    } catch {
+      sigValid = false;
+    }
+    if (!sigValid) {
+      console.warn("[event-form/submit] Signature mismatch for order:", razorpay_order_id);
+      supabase.from("payment_failures").insert([{
+        razorpay_order_id,
+        razorpay_payment_id,
+        failure_reason: "invalid_signature_event_registration",
+        ip_address: req.ip,
+        user_agent: req.headers["user-agent"] || null,
+      }]).then(({ error }) => {
+        if (error) console.warn("[event-form/submit] Could not log failure:", error.message);
+      });
+      return res.status(400).json({ error: "Payment verification failed. Signature mismatch." });
+    }
+
+    // Confirm the amount actually paid via Razorpay — never trust the client.
+    let paidAmountPaise = null;
+    try {
+      const auth = Buffer.from(`${RAZORPAY_KEY_ID}:${RAZORPAY_KEY_SECRET}`).toString("base64");
+      const payRes = await fetch(`https://api.razorpay.com/v1/payments/${razorpay_payment_id}`, {
+        headers: { Authorization: `Basic ${auth}` },
+      });
+      const payData = await payRes.json();
+      if (payRes.ok && payData.amount) paidAmountPaise = payData.amount;
+    } catch (e) {
+      console.warn("[event-form/submit] Could not fetch payment amount from Razorpay:", e.message);
+    }
+    if (paidAmountPaise !== null && paidAmountPaise !== requiredAmountPaise) {
+      console.warn(`[event-form/submit] Amount mismatch: expected ${requiredAmountPaise}, paid ${paidAmountPaise}`);
+      return res
+        .status(400)
+        .json({ error: "Payment amount does not match the required registration fee." });
+    }
+
+    paymentRecord = {
+      amount_paise: paidAmountPaise || requiredAmountPaise,
+      razorpay_order_id,
+      razorpay_payment_id,
+      razorpay_signature,
+      payment_verified_at: new Date().toISOString(),
+    };
+    }
+  }
+
+  // 3b. Duplicate check — block if same email or phone already submitted for this event
+  const dedupeTypes = ["email", "phone"];
+  const dedupeKeys = questions
+    .filter((q) => dedupeTypes.includes(q.type))
+    .map((q) => ({ id: q.id, label: q.label || q.type, type: q.type }));
+
+  if (dedupeKeys.length > 0) {
+    // Fetch existing responses for this event
+    const { data: existing } = await _pageAll(() => supabase
+      .from("form_responses")
+      .select("answers")
+      .eq("event_id", req.params.id)
+      .order("id", { ascending: true }));
+
+    // Registrations still waiting on KFS Pay confirmation also hold their email / phone
+    const { data: holdsRaw } = await supabase
+      .from(KFS_HOLD_TABLE).select("order_id,answers")
+      .eq("event_id", String(req.params.id)).eq("status", "pending");
+    const holdRows = (holdsRaw || [])
+      .filter((h) => h.order_id !== (holdOrder?.orderId || ""))
+      .map((h) => ({ answers: h.answers }));
+
+    for (const key of dedupeKeys) {
+      const submitted = (answers[key.id] || "").trim().toLowerCase();
+      if (!submitted) continue;
+      const isDup = [...(existing || []), ...holdRows].some((row) => {
+        try {
+          const prev = JSON.parse(row.answers || "{}");
+          return (prev[key.id] || "").trim().toLowerCase() === submitted;
+        } catch {
+          return false;
+        }
+      });
+      if (isDup) {
+        const label = key.type === "email" ? "Email" : "Mobile number";
+        return res
+          .status(409)
+          .json({ error: `${label} already registered for this event.` });
+      }
+    }
+  }
+
+  // 4. Upload any image files to Supabase Storage
+  const imageUrls = {};
+  for (const file of req.files || []) {
+    try {
+      const url = await uploadImage(file, `form-responses/${req.params.id}`);
+      imageUrls[file.fieldname] = url;
+    } catch (e) {
+      console.error(
+        "Image upload error for question",
+        file.fieldname,
+        e.message,
+      );
+      return res
+        .status(500)
+        .json({ error: "Image upload failed: " + e.message });
+    }
+  }
+
+  // 5. Merge image URLs into answers
+  const finalAnswers = { ...answers, ...imageUrls };
+
+  // 5b. KFS Pay: UTR sent, bank credit not confirmed yet. Hold the answers. No ticket,
+  //     QR, mail or bill until KFS Pay confirms (SMS hook, admin "Received", or reconcile).
+  if (holdOrder) {
+    const hold = await saveKfsHold({
+      orderId: holdOrder.orderId,
+      eventId: req.params.id,
+      formId: form.id,
+      answers: finalAnswers,
+      targetEmail: pickTargetEmail(questions, finalAnswers, targetEmailQuestionId) || null,
+      amountPaise: holdOrder.amountPaise,
+      utr: holdOrder.utr,
+    });
+    if (!hold)
+      return res.status(503).json({ error: "Could not save your registration. Please try again in a moment." });
+    // The SMS may have landed while we were saving. Look once more so the buyer isn't left waiting.
+    const nowStatus = await checkKfsHold(hold);
+    if (nowStatus === "confirmed")
+      return res.json({ success: true, amount_paise: holdOrder.amountPaise });
+    return res.status(202).json({ success: true, pending: true, status: "verifying", amount_paise: holdOrder.amountPaise });
+  }
+
+  // 6-7. Store the response and send ticket / confirmation / bill
+  const committed = await commitFormResponse({
+    eventId: req.params.id, formId: form.id, issuesTicket, questions,
+    targetEmailQuestionId, finalAnswers, paymentRecord,
+  });
+  if (committed.error) return res.status(500).json({ error: "Internal server error" });
+  const response = committed.response;
   res.json({ success: true, id: response.id, amount_paise: paymentRecord?.amount_paise || 0 });
 });
 
@@ -13411,16 +13457,18 @@ async function kfsCreateOrderResponse(cfg, amountPaise, scope, ref, note) {
 async function kfsVerifyPayment(cfg, orderId, expectedPaise, scope, ref) {
   if (!isKfsOrderId(orderId)) return { ok: false, error: "Invalid payment reference." };
   const p = await kfsRequest(cfg, "GET", "/api/payments/" + orderId.slice(4));
-  if (p.status !== "paid") {
-    return { ok: false, error: p.status === "submitted"
-      ? "Your payment is still awaiting confirmation. Please wait a moment and try again."
-      : "Payment not completed." };
-  }
+  // "submitted" = buyer sent a UTR, bank credit not seen yet. Same checks run; the
+  // caller holds the registration (pending) instead of failing it.
+  if (p.status !== "paid" && p.status !== "submitted")
+    return { ok: false, error: "Payment not completed." };
   const paidPaise = Math.round(Number(p.amount) * 100);
   if (expectedPaise !== null && paidPaise !== expectedPaise)
     return { ok: false, error: "Payment amount does not match the required amount." };
   if (!String(p.order_id || "").startsWith(`${scope}_${kfsRef(ref)}_`))
     return { ok: false, error: "This payment was made for something else." };
+  if (p.status === "submitted")
+    return { ok: false, pending: true, orderId, utr: p.utr || "", amountPaise: paidPaise,
+      error: "Your payment is still awaiting confirmation. Please wait a moment and try again." };
   return {
     ok: true,
     orderId,
@@ -13437,6 +13485,174 @@ const kfsPollLimit = rateLimit({
   message: { error: "Too many requests. Please slow down." },
   keyGenerator: (req, res) => ipKeyGenerator(req, res),
 });
+
+// ── KFS Pay holds ────────────────────────────────────────────────────────────
+// A registration whose UTR was sent but whose bank credit isn't confirmed yet is kept in
+// kfs_pending_registrations, NOT in form_responses. Nothing is issued (no ticket, QR, bill or
+// mail) until KFS Pay confirms the payment. Confirmation arrives from the bank SMS hook, the
+// admin "Received" button, or the periodic reconcile below, whichever comes first. Every path
+// claims the hold atomically, so a registration is written exactly once.
+const KFS_HOLD_TABLE = "kfs_pending_registrations";
+const KFS_HOLD_HOURS = 48;
+
+async function saveKfsHold({ orderId, eventId, formId, answers, targetEmail, amountPaise, utr }) {
+  const nowIso = new Date().toISOString();
+  const { data, error } = await supabase
+    .from(KFS_HOLD_TABLE)
+    .upsert([{
+      order_id: orderId,
+      event_id: String(eventId),
+      form_id: String(formId),
+      status: "pending",
+      answers: JSON.stringify(answers),
+      target_email: targetEmail,
+      amount_paise: amountPaise,
+      utr: utr || null,
+      hold_expires_at: new Date(Date.now() + KFS_HOLD_HOURS * 3600e3).toISOString(),
+      updated_at: nowIso,
+    }], { onConflict: "order_id" })
+    .select()
+    .single();
+  if (error) { console.error("[kfs-hold] save failed:", error.message); return null; }
+  return data;
+}
+
+// Claim a hold and write its registration. Returns the response row, or null when it was already
+// claimed or the write failed (then the hold goes back to pending so the reconcile retries it).
+async function finalizeKfsHold(orderId, utr) {
+  const { data: claimed, error } = await supabase
+    .from(KFS_HOLD_TABLE)
+    .update({ status: "confirmed", utr: utr || null, updated_at: new Date().toISOString() })
+    .eq("order_id", orderId)
+    .neq("status", "confirmed")
+    .select()
+    .maybeSingle();
+  if (error || !claimed) return null;
+  try {
+    // Idempotent: never write a second response for the same payment
+    const { data: dupe } = await supabase
+      .from("form_responses").select("id").eq("razorpay_order_id", orderId).maybeSingle();
+    if (dupe) return dupe;
+    const { data: form } = await supabase
+      .from("event_forms").select("id,questions,issues_ticket").eq("id", claimed.form_id).maybeSingle();
+    if (!form) throw new Error("form not found");
+    const { sections, targetEmailQuestionId } = parseFormSchema(form.questions);
+    const answers = JSON.parse(claimed.answers || "{}");
+    const { questions } = computeSectionPath(sections, answers);
+    const out = await commitFormResponse({
+      eventId: claimed.event_id,
+      formId: form.id,
+      issuesTicket: form.issues_ticket !== false,
+      questions,
+      targetEmailQuestionId,
+      finalAnswers: answers,
+      paymentRecord: {
+        amount_paise: claimed.amount_paise,
+        razorpay_order_id: claimed.order_id,
+        razorpay_payment_id: claimed.utr ? "kfs_utr_" + claimed.utr : claimed.order_id,
+        razorpay_signature: "kfspay",
+        payment_verified_at: new Date().toISOString(),
+      },
+    });
+    if (out.error) throw new Error(out.error.message || "insert failed");
+    console.log(`[kfs-hold] confirmed ${orderId} -> response ${out.response.id}`);
+    return out.response;
+  } catch (e) {
+    await supabase.from(KFS_HOLD_TABLE)
+      .update({ status: "pending", updated_at: new Date().toISOString() }).eq("order_id", orderId);
+    console.error("[kfs-hold] finalize failed, will retry:", e.message);
+    return null;
+  }
+}
+
+// Ask KFS Pay where a hold stands and act on it. Returns the status we now believe.
+async function checkKfsHold(hold) {
+  try {
+    const cfg = await getPaymentConfig();
+    if (!cfg.kfspay.ready) return hold.status;
+    const p = await kfsRequest(cfg, "GET", "/api/payments/" + hold.order_id.slice(4));
+    if (p.status === "paid") {
+      const done = await finalizeKfsHold(hold.order_id, p.utr);
+      return done ? "confirmed" : hold.status;
+    }
+    if (p.status === "rejected") { await markKfsHoldRejected(hold.order_id); }
+    return hold.status;
+  } catch (e) {
+    console.warn("[kfs-hold] status check failed:", e.message);
+    return hold.status;
+  }
+}
+
+async function markKfsHoldRejected(orderId) {
+  const { data: h } = await supabase
+    .from(KFS_HOLD_TABLE)
+    .update({ status: "rejected", updated_at: new Date().toISOString() })
+    .eq("order_id", orderId).eq("status", "pending")
+    .select().maybeSingle();
+  if (h) await sendKfsRejectionEmail(h).catch((e) => console.error("[kfs-hold] reject mail failed:", e.message));
+}
+
+// Gateway callbacks (called by kfspay/gateway.js, in-process)
+async function onKfsPaymentPaid(p) {
+  if (!p || p.test) return;
+  await finalizeKfsHold("kfs_" + p.id, p.utr);
+}
+async function onKfsPaymentRejected(p) {
+  if (!p || p.test) return;
+  await markKfsHoldRejected("kfs_" + p.id);
+}
+
+// Tell the buyer their payment could not be matched and their seat is released
+async function sendKfsRejectionEmail(h) {
+  if (!h.target_email) return;
+  const { data: rows } = await supabase.from("settings").select("key,value")
+    .in("key", ["brevo_api_key", "smtp_from_name"]);
+  const s = {};
+  (rows || []).forEach((r) => (s[r.key] = r.value));
+  if (!s.brevo_api_key) { console.warn("[kfs-hold] Brevo key missing, rejection mail skipped"); return; }
+  const { data: ev } = await supabase.from("events").select("title").eq("id", h.event_id).maybeSingle();
+  const title = ev?.title || "the event";
+  const text =
+    `Hi,\n\nWe could not match your payment for ${title} (UTR ${h.utr || "not provided"}) to a credit in our account, ` +
+    `so your registration is not confirmed and your seat has been released.\n\n` +
+    `If you did pay, reply to this email with your UPI app's payment reference and the KFS team will sort it out. ` +
+    `Otherwise, please register again.\n\nWarm regards,\nKFS - KIIT Film Society`;
+  const r = await fetch("https://api.brevo.com/v3/smtp/email", {
+    method: "POST",
+    headers: { accept: "application/json", "api-key": s.brevo_api_key, "content-type": "application/json" },
+    body: JSON.stringify({
+      sender: { name: s.smtp_from_name || "KFS - KIIT Film Society", email: "noreply@kiitfilmsociety.in" },
+      to: [{ email: h.target_email }],
+      subject: `Payment not confirmed - ${title}`,
+      textContent: text,
+    }),
+  });
+  if (!r.ok) throw new Error(`Brevo API error ${r.status}`);
+}
+
+// Safety net: every few minutes, re-check holds that are still waiting. Catches a missed SMS or
+// callback (for example, a restart between the UTR and the bank credit). Holds past their 48h
+// window are marked expired; a late payment still confirms them through the hook.
+async function reconcileKfsHolds() {
+  const { data: rows, error } = await supabase
+    .from(KFS_HOLD_TABLE).select("*")
+    .eq("status", "pending")
+    .gte("created_at", new Date(Date.now() - 7 * 864e5).toISOString())
+    .limit(100);
+  if (error || !rows) return;
+  for (const h of rows) {
+    if (new Date(h.hold_expires_at) < new Date()) {
+      await supabase.from(KFS_HOLD_TABLE)
+        .update({ status: "expired", updated_at: new Date().toISOString() })
+        .eq("order_id", h.order_id).eq("status", "pending");
+      continue;
+    }
+    await checkKfsHold(h);
+  }
+}
+setInterval(() => {
+  reconcileKfsHolds().catch((e) => console.error("[kfs-hold] reconcile failed:", e.message));
+}, 3 * 60 * 1000).unref?.();
 
 // PUBLIC: which gateway is active (no secrets)
 app.get("/api/payment-gateway", async (req, res) => {
