@@ -83,7 +83,7 @@ const handler=async(req,res)=>{
    return send(res,200,pub(p))}
   if(r[2]==='/utr'&&req.method==='POST'){if(p.test)return fail(res,400,'Test mode: use a test UPI ID');const b=await body(req),utr=String(b.utr||'').trim();
    if(!['created','rejected'].includes(p.status))return fail(res,409,'This payment is '+p.status);
-   if(!/^\d{12}$/.test(utr))return fail(res,400,'UTR is the 12-digit reference number in your UPI app');
+   if(!/^\d{12}$/.test(utr))return fail(res,400,'Enter the 12-digit UPI transaction ID from your UPI app');
    if(Object.values(db.payments).some(x=>x.utr===utr&&['submitted','paid'].includes(x.status)))return fail(res,409,'That UTR was already used');
    if((p.tries=(p.tries||0)+1)>5)return fail(res,429,'Too many attempts');
    p.utr=utr;p.status='submitted';await save();return send(res,200,pub(p))}}
