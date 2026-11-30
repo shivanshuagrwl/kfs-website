@@ -1112,6 +1112,7 @@ app.use(helmet({
         "https://api.cloudinary.com",    // Direct browser -> Cloudinary video upload
       ],
       frameSrc: [
+        "'self'",                        // Form "Interactive HTML" blocks -> /form-embed/:id (sandboxed, see below)
         "https://www.youtube.com",       // YouTube embeds
         "https://open.spotify.com",      // Spotify embeds
         "https://embed.music.apple.com", // Apple Music embeds
@@ -4153,7 +4154,7 @@ const _lsMount = function mountLiveSheets(app, deps) {
   /* ── dataset: base (form + check-in) + overlay (edits / custom cols / manual rows) ── */
   function flat(raw) {
     const { sections, targetEmailQuestionId } = parseFormSchema(raw);
-    const qs = []; for (const s of sections) for (const q of s.questions || []) qs.push(q);
+    const qs = []; for (const s of sections) for (const q of s.questions || []) if (!isFormBlock(q)) qs.push(q);
     return { qs, targetEmailQuestionId };
   }
   function personEmails(qs, tq, a) {
@@ -4758,7 +4759,7 @@ app.get("/sheet-view.js", (req, res) => {
   function flattenQuestions(raw) {
     const { sections, targetEmailQuestionId } = parseFormSchema(raw);
     const qs = [];
-    for (const s of sections) for (const q of s.questions || []) qs.push(q);
+    for (const s of sections) for (const q of s.questions || []) if (!isFormBlock(q)) qs.push(q);
     return { qs, targetEmailQuestionId };
   }
   function safeJson(s) {
@@ -8772,6 +8773,20 @@ app.post("/api/reviews", strictWriteLimit, async (req, res) => {
 
 const SUBMIT_END = "__submit__";
 
+// ── Media blocks (display-only items placed inside a section's `questions`) ──
+//   media_image : { id, type, url (Cloudinary https), caption, width, align }
+//   media_embed : { id, type, embed_id (form_embeds.id), caption, height, name }
+// They live in the same ordered array as questions so admins can drag them
+// anywhere, but they are NOT answerable: computeSectionPath() and every
+// response/export helper skip them, so validation, payments, emails and
+// response columns behave exactly as before.
+// (A plain function declaration on purpose: it is hoisted, and it is also called
+//  from helpers defined earlier in the file.)
+function isFormBlock(q) {
+  return !!q && (q.type === "media_image" || q.type === "media_embed");
+}
+const FORM_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function parseFormSchema(rawQuestions) {
   let parsed;
   try {
@@ -8884,7 +8899,7 @@ function computeSectionPath(sections, answers) {
     if (seen.has(current.id)) break; // cycle guard — malformed schema
     seen.add(current.id);
     visitedSectionIds.push(current.id);
-    for (const q of current.questions || []) questions.push(q);
+    for (const q of current.questions || []) if (!isFormBlock(q)) questions.push(q);
     if (current.is_paid && Number(current.amount_paise) > 0) {
       requiredAmountPaise += Number(current.amount_paise);
     }
@@ -8954,6 +8969,29 @@ function validateSectionsPayload(sections) {
         return `Each question must have id and type (section "${s.title || s.id}")`;
       if (qIds.has(q.id)) return `Duplicate question id: ${q.id}`;
       qIds.add(q.id);
+      if (isFormBlock(q)) {
+        // Display-only: never required, never branches, no options.
+        q.required = false;
+        q.options = [];
+        delete q.branch;
+        q.label = typeof q.label === "string" ? q.label.slice(0, 200) : "";
+        q.caption = typeof q.caption === "string" ? q.caption.slice(0, 400) : "";
+        if (q.type === "media_image") {
+          if (typeof q.url !== "string" || !/^https:\/\/res\.cloudinary\.com\//.test(q.url))
+            return `An image block in section "${s.title || s.id}" has no uploaded image`;
+          if (!["sm", "md", "lg", "full"].includes(q.width)) q.width = "full";
+          if (!["left", "center", "right"].includes(q.align)) q.align = "center";
+          delete q.embed_id; delete q.height; delete q.name;
+        } else {
+          if (typeof q.embed_id !== "string" || !FORM_UUID_RE.test(q.embed_id))
+            return `An interactive-HTML block in section "${s.title || s.id}" has no uploaded file`;
+          const h = parseInt(q.height, 10);
+          q.height = Number.isFinite(h) ? Math.min(900, Math.max(200, h)) : 420;
+          q.name = typeof q.name === "string" ? q.name.slice(0, 120) : "";
+          delete q.url; delete q.width; delete q.align;
+        }
+        continue;
+      }
       if (
         (q.type === "radio" || q.type === "checkbox") &&
         (!Array.isArray(q.options) || q.options.length < 1)
@@ -8981,6 +9019,130 @@ const eventFormPaymentLimit = rateLimit({
   legacyHeaders: false,
   message: { error: "Too many payment attempts. Please wait 15 minutes." },
   keyGenerator: (req, res) => ipKeyGenerator(req, res),
+});
+
+
+// ── Form media blocks: image upload, HTML upload, sandboxed HTML serving ─────
+// Admin-only uploads (event-form builder uses "events", standalone builder
+// uses "forms"). CSRF is already enforced for everything under /api/admin.
+//   POST /api/admin/form-media/image  (multipart "image")  -> { url }
+//   POST /api/admin/form-media/embed  (multipart "file")   -> { id, name, size }
+//   GET  /form-embed/:id  (public)    -> the stored HTML, locked down (see CSP)
+// One-time DB step: run migrations/2026_11_form_embeds.sql in Supabase.
+const _formEmbedUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 8 * 1024 * 1024, files: 1 },
+  fileFilter: (req, file, cb) => {
+    if (/\.html?$/i.test(file.originalname || "")) return cb(null, true);
+    cb(Object.assign(new Error("Only .html files are allowed"), { status: 400 }), false);
+  },
+});
+
+app.post(
+  "/api/admin/form-media/image",
+  requireAnySection("forms", "events"),
+  (req, res, next) =>
+    upload.single("image")(req, res, (err) =>
+      err ? res.status(400).json({ error: err.message || "Upload failed" }) : next(),
+    ),
+  async (req, res) => {
+    if (!req.file) return res.status(400).json({ error: "No image uploaded" });
+    try {
+      const url = await uploadImage(req.file, "form-blocks");
+      res.json({ url });
+    } catch (e) {
+      console.error("[form-media] image upload failed:", e.message);
+      res.status(500).json({ error: "Image upload failed" });
+    }
+  },
+);
+
+app.post(
+  "/api/admin/form-media/embed",
+  requireAnySection("forms", "events"),
+  (req, res, next) =>
+    _formEmbedUpload.single("file")(req, res, (err) =>
+      err
+        ? res.status(400).json({ error: err.code === "LIMIT_FILE_SIZE" ? "HTML file is too large (max 8 MB)" : err.message || "Upload failed" })
+        : next(),
+    ),
+  async (req, res) => {
+    if (!req.file || !req.file.buffer.length) return res.status(400).json({ error: "No file uploaded" });
+    const html = req.file.buffer.toString("utf8");
+    if (!/<[a-z!][\s\S]*>/i.test(html)) return res.status(400).json({ error: "That file doesn't look like HTML" });
+    const name = String(req.file.originalname || "embed.html").replace(/[^\w.\- ]+/g, "_").slice(0, 120);
+    try {
+      const { data, error } = await supabase
+        .from("form_embeds")
+        .insert({ name, html, size_bytes: req.file.size })
+        .select("id")
+        .single();
+      if (error) {
+        console.error("[form-media] embed insert failed:", error.message);
+        const missing = error.code === "42P01" || /form_embeds/.test(error.message || "");
+        return res.status(500).json({
+          error: missing
+            ? "Storage table missing — run migrations/2026_11_form_embeds.sql in Supabase, then retry."
+            : "Could not save the HTML file",
+        });
+      }
+      res.json({ id: data.id, name, size: req.file.size });
+    } catch (e) {
+      console.error("[form-media] embed upload failed:", e.message);
+      res.status(500).json({ error: "Could not save the HTML file" });
+    }
+  },
+);
+
+// The uploaded HTML runs with NO access to kiitfilmsociety.in: the CSP
+// `sandbox allow-scripts` header gives it an opaque origin (no cookies, no
+// localStorage, no same-origin fetches, no top navigation), and the page that
+// frames it adds an iframe sandbox="allow-scripts" on top. Scripts may only come
+// from the three CDNs below. Ids are random UUIDs and content is immutable per
+// id (re-uploading creates a new id), so it caches hard.
+const _FORM_EMBED_CSP = [
+  "default-src 'none'",
+  "script-src 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com",
+  "style-src 'unsafe-inline' https:",
+  "img-src data: blob: https:",
+  "media-src data: blob: https:",
+  "font-src data: https:",
+  "connect-src data: blob: https:",
+  "worker-src blob:",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'self'",
+  "sandbox allow-scripts",
+].join("; ");
+const _formEmbedCache = new Map(); // id -> { html, t }  (small, bounded)
+const _FORM_EMBED_TTL = 10 * 60 * 1000;
+
+app.get("/form-embed/:id", async (req, res) => {
+  const id = String(req.params.id || "");
+  if (!FORM_UUID_RE.test(id)) return res.status(404).type("text/plain").send("Not found");
+  try {
+    let html;
+    const hit = _formEmbedCache.get(id);
+    if (hit && Date.now() - hit.t < _FORM_EMBED_TTL) html = hit.html;
+    else {
+      const { data, error } = await supabase.from("form_embeds").select("html").eq("id", id).maybeSingle();
+      if (error || !data) return res.status(404).type("text/plain").send("Not found");
+      html = data.html;
+      if (_formEmbedCache.size >= 6) _formEmbedCache.delete(_formEmbedCache.keys().next().value);
+      _formEmbedCache.set(id, { html, t: Date.now() });
+    }
+    res.set({
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Security-Policy": _FORM_EMBED_CSP,
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+      "Cache-Control": "public, max-age=86400, immutable",
+    });
+    res.send(html);
+  } catch (e) {
+    console.error("[form-embed] serve failed:", e.message);
+    res.status(500).type("text/plain").send("Could not load this content");
+  }
 });
 
 // PUBLIC: Get the registration form for an event (schema only, no responses)
