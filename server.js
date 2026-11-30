@@ -13793,7 +13793,7 @@ app.post("/api/kfspay/:id/utr", kfsPollLimit, csrfProtect, async (req, res) => {
   const id = req.params.id;
   const utr = String(req.body?.utr || "").trim();
   if (!KFS_ID_RE.test(id)) return res.status(400).json({ error: "Bad id" });
-  if (!/^\d{12}$/.test(utr)) return res.status(400).json({ error: "UTR is the 12-digit reference number in your UPI app." });
+  if (!/^\d{12}$/.test(utr)) return res.status(400).json({ error: "Enter the 12-digit UPI transaction ID from your UPI app." });
   try {
     const cfg = await getPaymentConfig();
     if (!cfg.kfspay.ready) return res.status(503).json({ error: "Not configured" });
