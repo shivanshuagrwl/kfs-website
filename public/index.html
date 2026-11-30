@@ -443,6 +443,44 @@ body.light-mode .fb-response-chip-dot{background:rgba(0,0,0,.2)}
 .fb-add-q-btn-sm{margin-top:2px;margin-left:34px;background:none;border:1px dashed rgba(255,255,255,.12);border-radius:10px;padding:9px;color:rgba(245,245,245,.35);font:inherit;font-size:12px;font-weight:500;cursor:pointer;text-align:center;transition:all .2s;display:flex;align-items:center;justify-content:center;gap:6px}
 .fb-add-q-btn-sm:hover{border-color:rgba(255,255,255,.3);color:rgba(245,245,245,.7);background:rgba(255,255,255,.03)}
 
+/* ── Form builder: media blocks (image / interactive HTML) ──────────────────
+   Theme-aware: everything derives from --white/--black/--card/--border/--grey,
+   which body.light-mode already flips, so no per-theme duplicates are needed. */
+.fb-add-row{display:flex;flex-wrap:wrap;gap:8px;margin-left:34px;margin-top:2px}
+.fb-add-row .fb-add-q-btn-sm{margin:0;flex:1 1 150px}
+.fb-add-row .fb-add-q-btn-sm svg{flex-shrink:0;opacity:.8}
+.fb-add-q-btn-sm:focus-visible,.fb-b-btn:focus-within,.fb-b-drop:focus-within{outline:2px solid rgba(88,166,255,.75);outline-offset:2px}
+.fb-block-card{gap:14px}
+.fb-block-card.is-busy{opacity:.65;pointer-events:none}
+.fb-b-badge{width:26px;height:26px;border-radius:8px;display:flex;align-items:center;justify-content:center;flex-shrink:0;background:rgba(88,166,255,.12);color:#58a6ff}
+body.light-mode .fb-b-badge{background:rgba(9,105,218,.1);color:#0969da}
+.fb-b-title{font-size:13.5px;font-weight:600;white-space:nowrap}
+.fb-b-note{flex:1;min-width:0;font-size:11px;color:var(--grey);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fb-b-drop{position:relative;display:flex;flex-direction:column;align-items:center;gap:4px;padding:26px 16px;text-align:center;cursor:pointer;border-radius:12px;border:1.5px dashed rgba(255,255,255,.16);border:1.5px dashed color-mix(in srgb,var(--white) 18%,transparent);transition:border-color .2s,background .2s}
+.fb-b-drop:hover{border-color:var(--grey);background:rgba(255,255,255,.03);background:color-mix(in srgb,var(--white) 4%,transparent)}
+.fb-b-drop input[type=file],.fb-b-btn input[type=file]{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.fb-b-drop-icon{color:var(--grey);display:flex;margin-bottom:4px}
+.fb-b-drop-title{font-size:13px;font-weight:600}
+.fb-b-drop-sub{font-size:11.5px;color:var(--grey)}
+.fb-b-media{display:flex;flex-direction:column;gap:10px}
+.fb-b-img{display:block;max-width:100%;max-height:260px;object-fit:contain;align-self:flex-start;border-radius:10px;border:1px solid var(--border)}
+.fb-b-media-actions{display:flex;flex-wrap:wrap;gap:8px}
+.fb-b-btn{position:relative;overflow:hidden;display:inline-flex;align-items:center;justify-content:center;padding:7px 14px;font:inherit;font-size:12px;font-weight:600;color:var(--white);cursor:pointer;border-radius:10px;border:1px solid var(--border);background:rgba(255,255,255,.06);background:color-mix(in srgb,var(--white) 7%,transparent);transition:background .15s,border-color .15s}
+.fb-b-btn:hover{border-color:var(--grey)}
+.fb-b-file{display:flex;align-items:center;gap:8px;font-size:12.5px;min-width:0}
+.fb-b-file-ico{color:var(--grey);display:flex}
+.fb-b-file-name{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.fb-b-file-tag{font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;padding:2px 8px;border-radius:999px;color:var(--grey);border:1px solid var(--border);flex-shrink:0}
+.fb-b-embed-prev{display:flex;align-items:center;justify-content:center;min-height:84px;border-radius:12px;border:1px solid var(--border);background:rgba(255,255,255,.03);background:color-mix(in srgb,var(--white) 4%,transparent);overflow:hidden}
+.fb-b-embed-prev.is-live{display:block;min-height:0;background:var(--card)}
+.fb-b-embed-prev iframe{display:block;width:100%;border:0;pointer-events:none}
+.fb-b-fields{display:flex;flex-wrap:wrap;gap:8px}
+.fb-b-caption{flex:1 1 220px;min-width:0;padding:8px 12px;font:inherit;font-size:13px;color:var(--white);border-radius:10px;outline:none;border:1px solid var(--border);background:transparent;transition:border-color .15s}
+.fb-b-caption::placeholder{color:var(--grey)}
+.fb-b-caption:focus{border-color:var(--grey)}
+.fb-b-fields select{padding:7px 10px;font:inherit;font-size:12px;font-weight:600;color:var(--white);cursor:pointer;border-radius:10px;outline:none;border:1px solid var(--border);background-color:var(--card)}
+
+
 .fb-section-footer{display:flex;flex-wrap:wrap;align-items:center;gap:14px;padding-top:12px;border-top:1px solid rgba(255,255,255,.06);margin-left:34px}
 .fb-pay-toggle-row{display:flex;align-items:center;gap:8px;font-size:12px;color:rgba(245,245,245,.55);font-weight:500}
 .fb-pay-amount{display:flex;align-items:center;gap:4px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:5px 10px}
@@ -524,6 +562,36 @@ body.light-mode .fb-add-section-btn:hover{border-color:rgba(0,0,0,.35);color:rgb
 .reg-image-upload-icon{font-size:28px;margin-bottom:8px;opacity:.5}
 .reg-image-upload-text{font-size:13px;color:var(--grey);line-height:1.5}
 .reg-image-preview{width:100%;max-height:160px;object-fit:cover;border-radius:10px;margin-top:12px;display:none}
+
+/* ── Public form: media blocks (display-only image / interactive HTML) ───── */
+.reg-media{margin:0 0 24px;display:flex;flex-direction:column;align-items:stretch}
+.reg-media img{display:block;max-width:100%;height:auto;border-radius:14px;border:1px solid var(--border)}
+.reg-media--full img{width:100%}
+.reg-media--lg img{width:min(100%,560px)}
+.reg-media--md img{width:min(100%,360px)}
+.reg-media--sm img{width:min(100%,220px)}
+.reg-media--left{align-items:flex-start}
+.reg-media--center{align-items:center}
+.reg-media--right{align-items:flex-end}
+.reg-media-cap{max-width:65ch;margin-top:8px;font-size:12.5px;line-height:1.55;color:var(--grey)}
+.reg-media--center .reg-media-cap{text-align:center}
+.reg-media--right .reg-media-cap{text-align:right}
+.reg-embed .reg-media-cap{align-self:flex-start}
+.reg-embed-frame{position:relative;width:100%;height:var(--embed-h,420px);max-height:80vh;overflow:hidden;border-radius:16px;border:1px solid var(--border);background:var(--card)}
+.reg-embed-frame iframe{display:block;width:100%;height:100%;border:0;pointer-events:none}
+.reg-embed-frame.is-active iframe{pointer-events:auto}
+.reg-embed-frame:fullscreen{height:100%;max-height:none;border:0;border-radius:0}
+.reg-embed-frame:-webkit-full-screen{height:100%;max-height:none;border:0;border-radius:0}
+.reg-embed-gate{position:absolute;inset:0;z-index:2;display:flex;align-items:flex-end;justify-content:center;padding:14px;border:0;background:transparent;cursor:pointer;font:inherit;color:var(--white)}
+.reg-embed-gate[hidden],.reg-embed-bar[hidden]{display:none}
+.reg-embed-gate-pill,.reg-embed-btn{display:inline-flex;align-items:center;gap:8px;padding:9px 16px;font:inherit;font-size:12.5px;font-weight:600;color:var(--white);border-radius:999px;cursor:pointer;border:1px solid rgba(255,255,255,.18);border:1px solid color-mix(in srgb,var(--white) 20%,transparent);background:rgba(10,10,10,.72);background:color-mix(in srgb,var(--black) 74%,transparent);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);transition:transform .18s cubic-bezier(.25,1,.5,1),border-color .18s}
+.reg-embed-gate:hover .reg-embed-gate-pill,.reg-embed-btn:hover{transform:translateY(-1px);border-color:var(--grey)}
+.reg-embed-gate:focus-visible .reg-embed-gate-pill,.reg-embed-btn:focus-visible{outline:2px solid var(--white);outline-offset:2px}
+.reg-embed-bar{position:absolute;top:10px;right:10px;z-index:3;display:flex;gap:6px}
+.reg-embed-btn{padding:7px 13px;font-size:12px}
+@media(prefers-reduced-motion:reduce){.reg-embed-gate-pill,.reg-embed-btn{transition:none}.reg-embed-gate:hover .reg-embed-gate-pill,.reg-embed-btn:hover{transform:none}}
+@media(prefers-reduced-transparency:reduce){.reg-embed-gate-pill,.reg-embed-btn{-webkit-backdrop-filter:none;backdrop-filter:none;background:var(--black)}}
+
 .reg-submit-row{padding:0 24px 24px;display:flex;justify-content:flex-end;flex-shrink:0}
 .reg-submit-btn{padding:14px 36px;background:var(--white);color:var(--black);border:none;border-radius:50px;font:inherit;font-size:14px;font-weight:700;letter-spacing:.04em;cursor:pointer;transition:all .2s;display:flex;align-items:center;gap:8px;width:100%}
 @media(min-width:480px){.reg-submit-btn{width:auto}}
