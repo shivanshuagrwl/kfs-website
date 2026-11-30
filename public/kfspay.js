@@ -157,17 +157,30 @@
     var more = el('details', 'kp-more');
     more.innerHTML = '<summary>Paid but not updating?</summary><form novalidate><input inputmode="numeric" maxlength="12" autocomplete="off" placeholder="12-digit UTR / reference no." aria-label="UTR reference number"><button type="submit">Submit</button></form><div class="kp-err" role="alert"></div>';
     var form = more.querySelector('form'), utrIn = more.querySelector('input'), utrBtn = more.querySelector('button'), utrErr = more.querySelector('.kp-err');
-    var cancelBtn = el('button', 'kp-btn kp-ghost', 'Cancel'); cancelBtn.type = 'button'; cancelBtn.hidden = true;
-    pay.append(eyebrow, title, amount, hint, qrWrap, app, status, more, cancelBtn);
+    // Shown when the 90-second window ends: the waiting line goes away, and the buyer either pays-and-enters-UTR or retries / cancels.
+    var endNote = el('div', 'kp-endnote', '<strong>Timer has ended.</strong> If you have completed the payment, enter the UTR below. Otherwise retry or cancel.');
+    endNote.hidden = true;
+    endNote.style.cssText = 'font-size:13px;line-height:1.5;color:#f0b429;padding:10px 12px;border-radius:12px;background:rgba(240,180,41,.08);border:1px solid rgba(240,180,41,.25)';
+    var retryBtn = el('button', 'kp-btn', 'Retry'); retryBtn.type = 'button';
+    var cancelBtn = el('button', 'kp-btn', 'Cancel'); cancelBtn.type = 'button';
+    var actRow = el('div', 'kp-actrow'); actRow.hidden = true;
+    actRow.style.cssText = 'gap:8px;margin-top:10px;';
+    retryBtn.classList.add('kp-solid'); cancelBtn.classList.add('kp-solid');
+    retryBtn.style.flex = '1'; cancelBtn.style.flex = '1';
+    cancelBtn.style.cssText += ';background:transparent;color:var(--white,#f5f5f5);border:1px solid rgba(255,255,255,.22)';
+    actRow.append(retryBtn, cancelBtn);
+    pay.append(eyebrow, title, amount, hint, qrWrap, app, status, endNote, more, actRow);
     // 90-second auto-confirm window. The server sends ui_exp; fall back to 90s from now if it is missing.
     var uiEnd = order.ui_exp || (Date.now() + 90000);
     // Time is up: open the UTR box and offer Cancel. Polling continues, so a bank SMS can still confirm the payment.
     timers.push(setTimeout(function () {
       if (finished || !open) return;
+      status.hidden = true;
+      endNote.hidden = false;
       more.open = true;
-      stText.textContent = 'Time is up. If you have paid, enter your 12-digit UTR below. If not, cancel.';
-      cancelBtn.hidden = false;
+      actRow.hidden = false; actRow.style.display = 'flex';
     }, Math.max(0, uiEnd - Date.now())));
+    retryBtn.addEventListener('click', function () { close('retry'); });
     cancelBtn.addEventListener('click', function () { close('cancel'); });
     sheet.appendChild(pay);
 
