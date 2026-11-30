@@ -155,10 +155,10 @@
     stText.textContent = 'Waiting for payment…';
     status.append(dot, stText, timer);
     var more = el('details', 'kp-more');
-    more.innerHTML = '<summary>Paid but not updating?</summary><form novalidate><input inputmode="numeric" maxlength="12" autocomplete="off" placeholder="12-digit UTR / reference no." aria-label="UTR reference number"><button type="submit">Submit</button></form><div class="kp-err" role="alert"></div>';
+    more.innerHTML = '<summary>Paid but not updating?</summary><form novalidate><input inputmode="numeric" maxlength="12" autocomplete="off" placeholder="UPI transaction ID (12 digits)" aria-label="UPI transaction ID"><button type="submit">Submit</button></form><div class="kp-err" role="alert"></div>';
     var form = more.querySelector('form'), utrIn = more.querySelector('input'), utrBtn = more.querySelector('button'), utrErr = more.querySelector('.kp-err');
     // Shown when the 90-second window ends: the waiting line goes away, and the buyer either pays-and-enters-UTR or retries / cancels.
-    var endNote = el('div', 'kp-endnote', '<strong>Timer has ended.</strong> If you have completed the payment, enter the UTR below. Otherwise retry or cancel.');
+    var endNote = el('div', 'kp-endnote', '<strong>Timer has ended.</strong> If you have completed the payment, enter the UPI transaction ID below. Otherwise retry or cancel.');
     endNote.hidden = true;
     endNote.style.cssText = 'font-size:13px;line-height:1.5;color:#f0b429;padding:10px 12px;border-radius:12px;background:rgba(240,180,41,.08);border:1px solid rgba(240,180,41,.25)';
     var retryBtn = el('button', 'kp-btn', 'Retry'); retryBtn.type = 'button';
@@ -258,7 +258,7 @@
     utrIn.addEventListener('input', function () { utrIn.value = utrIn.value.replace(/\D/g, '').slice(0, 12); utrErr.textContent = ''; });
     form.addEventListener('submit', function (e) {
       e.preventDefault();
-      if (!/^\d{12}$/.test(utrIn.value)) { utrErr.textContent = 'UTR is the 12-digit reference number in your UPI app.'; return; }
+      if (!/^\d{12}$/.test(utrIn.value)) { utrErr.textContent = 'Enter the 12-digit UPI transaction ID from your UPI app.'; return; }
       utrBtn.disabled = true; utrErr.textContent = '';
       fetch('/api/kfspay/' + encodeURIComponent(id) + '/utr', {
         method: 'POST', credentials: 'include',
