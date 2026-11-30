@@ -8411,6 +8411,195 @@ let _fbTargetEmailQId = null; // chosen "send confirmation to" question id
 
 const FB_SUBMIT_END = '__submit__';
 
+// ════════════════════════════════════════════════════════════════════════════
+// MEDIA BLOCKS — images + interactive HTML placed inside a section
+// ════════════════════════════════════════════════════════════════════════════
+// They sit in the SAME ordered `questions` array as real questions (that is what
+// lets them be dragged/reordered/moved between sections exactly like questions),
+// but they are display-only: clientComputeSectionPath / clientFlattenAllQuestions
+// below skip them, so validation, answers, payments and exports are unchanged.
+//   media_image : { id, type, url, caption, width: sm|md|lg|full, align: left|center|right }
+//   media_embed : { id, type, embed_id, name, caption, height }
+// NOTE: type 'image' (no prefix) is the existing "respondent uploads a photo"
+// question. The media_ prefix keeps the two completely separate.
+const FB_BLOCK_TYPES = ['media_image', 'media_embed'];
+function fbIsBlock(q) { return !!q && FB_BLOCK_TYPES.indexOf(q.type) !== -1; }
+
+const FB_MAX_IMG_BYTES = 10 * 1024 * 1024;
+const FB_MAX_HTML_BYTES = 8 * 1024 * 1024;
+const FB_IMG_WIDTHS = [['sm', 'Small'], ['md', 'Medium'], ['lg', 'Large'], ['full', 'Full width']];
+const FB_IMG_ALIGNS = [['left', 'Left'], ['center', 'Center'], ['right', 'Right']];
+const FB_EMBED_HEIGHTS = [[280, 'Compact'], [420, 'Standard'], [600, 'Tall'], [780, 'Extra tall']];
+const FB_ICON_IMAGE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>';
+const FB_ICON_CODE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>';
+
+function fbSafeHttps(u) { return typeof u === 'string' && /^https:\/\//i.test(u); }
+function fbIsUuid(u) { return typeof u === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(u); }
+
+// Blocks are looked up by id (not index) because an upload can finish after the
+// admin has already dragged the block somewhere else.
+function fbFindBlock(id) {
+  for (let si = 0; si < _fbSections.length; si++) {
+    const qs = _fbSections[si].questions || [];
+    for (let qi = 0; qi < qs.length; qi++) if (qs[qi].id === id) return { q: qs[qi], sIdx: si, qIdx: qi };
+  }
+  return null;
+}
+
+function addFBBlock(sIdx, type) {
+  syncFBState();
+  const id = 'b_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+  const base = { id, type, label: '', required: false, options: [], caption: '' };
+  _fbSections[sIdx].questions.push(type === 'media_image'
+    ? { ...base, url: '', width: 'full', align: 'center' }
+    : { ...base, embed_id: '', name: '', height: 420 });
+  renderFBSections();
+  setTimeout(() => {
+    const cards = document.querySelectorAll(`.fb-section-card[data-sidx="${sIdx}"] .fb-question-card`);
+    if (cards.length) cards[cards.length - 1].scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, 60);
+}
+
+function fbBlockSet(id, key, val, rerender) {
+  const f = fbFindBlock(id);
+  if (!f) return;
+  f.q[key] = val;
+  if (rerender) { syncFBState(); renderFBSections(); }
+}
+
+// Remove the uploaded file from a block but keep the block (and its slot).
+function fbBlockClear(id) {
+  const f = fbFindBlock(id);
+  if (!f) return;
+  syncFBState();
+  if (f.q.type === 'media_image') f.q.url = '';
+  else { f.q.embed_id = ''; f.q.name = ''; }
+  renderFBSections();
+}
+
+async function fbBlockUpload(id, kind, input) {
+  const file = input.files && input.files[0];
+  input.value = ''; // allow re-picking the same file later
+  if (!file || !fbFindBlock(id)) return;
+  if (kind === 'image') {
+    if (!/^image\/(jpeg|png|webp)$/.test(file.type)) { alert('Please choose a JPEG, PNG or WebP image.'); return; }
+    if (file.size > FB_MAX_IMG_BYTES) { alert('That image is larger than 10 MB.'); return; }
+  } else {
+    if (!/\.html?$/i.test(file.name)) { alert('Please choose an .html file.'); return; }
+    if (file.size > FB_MAX_HTML_BYTES) { alert('That HTML file is larger than 8 MB.'); return; }
+  }
+  syncFBState();
+  const card = document.querySelector(`.fb-question-card[data-bid="${id}"]`);
+  if (card) {
+    card.classList.add('is-busy');
+    const t = card.querySelector('.fb-b-drop-title');
+    if (t) t.textContent = 'Uploading…';
+  }
+  const fd = new FormData();
+  fd.append(kind === 'image' ? 'image' : 'file', file);
+  try {
+    const res = await fetch(kind === 'image' ? '/api/admin/form-media/image' : '/api/admin/form-media/embed', {
+      method: 'POST', credentials: 'include',
+      headers: { 'Authorization': 'Bearer ' + adminToken, 'X-CSRF-Token': _csrfToken || '' },
+      body: fd,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || ('Upload failed (' + res.status + ')'));
+    const f = fbFindBlock(id);
+    if (f) {
+      if (kind === 'image') f.q.url = data.url;
+      else { f.q.embed_id = data.id; f.q.name = data.name || file.name; }
+    }
+  } catch (e) {
+    alert(e.message || 'Upload failed');
+  }
+  renderFBSections();
+}
+
+// Live preview is opt-in: mounting a WebGL page on every re-render of the
+// builder would be heavy, so the card shows a placeholder until asked.
+function fbBlockMountPreview(id) {
+  const f = fbFindBlock(id);
+  const host = document.querySelector(`.fb-question-card[data-bid="${id}"] .fb-b-embed-prev`);
+  if (!f || !host || !fbIsUuid(f.q.embed_id)) return;
+  host.innerHTML = `<iframe src="/form-embed/${f.q.embed_id}" title="Preview" sandbox="allow-scripts" referrerpolicy="no-referrer" style="height:${Math.min(Number(f.q.height) || 420, 420)}px"></iframe>`;
+  host.classList.add('is-live');
+}
+
+// What actually gets saved for a block — whitelisted, never the whole object.
+function fbCleanBlock(q) {
+  const base = { id: q.id, type: q.type, label: '', required: false, options: [], caption: (q.caption || '').trim() };
+  return q.type === 'media_image'
+    ? { ...base, url: q.url || '', width: q.width || 'full', align: q.align || 'center' }
+    : { ...base, embed_id: q.embed_id || '', name: q.name || '', height: Number(q.height) || 420 };
+}
+
+function fbRenderBlockCard(q, sIdx, qIdx, esc) {
+  const isImg = q.type === 'media_image';
+  const id = esc(q.id);
+  const opts = (list, cur) => list.map(([v, l]) => `<option value="${v}" ${String(cur) === String(v) ? 'selected' : ''}>${l}</option>`).join('');
+  const drop = (kind, accept, title, sub) => `
+    <label class="fb-b-drop">
+      <input type="file" accept="${accept}" onchange="fbBlockUpload('${id}','${kind}',this)">
+      <span class="fb-b-drop-icon">${kind === 'image' ? FB_ICON_IMAGE : FB_ICON_CODE}</span>
+      <span class="fb-b-drop-title">${title}</span>
+      <span class="fb-b-drop-sub">${sub}</span>
+    </label>`;
+
+  let body, fields;
+  if (isImg) {
+    body = fbSafeHttps(q.url) ? `
+      <div class="fb-b-media">
+        <img class="fb-b-img" src="${esc(q.url)}" alt="" loading="lazy">
+        <div class="fb-b-media-actions">
+          <label class="fb-b-btn">Replace<input type="file" accept="image/jpeg,image/png,image/webp" onchange="fbBlockUpload('${id}','image',this)"></label>
+          <button type="button" class="fb-b-btn" onclick="fbBlockClear('${id}')">Remove image</button>
+        </div>
+      </div>` : drop('image', 'image/jpeg,image/png,image/webp', 'Upload an image', 'JPEG, PNG or WebP · up to 10 MB');
+    const w = q.width || 'full';
+    fields = `
+      <div class="fb-b-fields">
+        <input class="fb-b-caption" placeholder="Caption (optional — also used as alt text)" maxlength="400" value="${esc(q.caption)}" oninput="fbBlockSet('${id}','caption',this.value)">
+        <select class="fb-b-width" title="Width" onchange="fbBlockSet('${id}','width',this.value,true)">${opts(FB_IMG_WIDTHS, w)}</select>
+        ${w !== 'full' ? `<select class="fb-b-align" title="Alignment" onchange="fbBlockSet('${id}','align',this.value)">${opts(FB_IMG_ALIGNS, q.align || 'center')}</select>` : ''}
+      </div>`;
+  } else {
+    body = fbIsUuid(q.embed_id) ? `
+      <div class="fb-b-media">
+        <div class="fb-b-file">
+          <span class="fb-b-file-ico">${FB_ICON_CODE}</span>
+          <span class="fb-b-file-name">${esc(q.name) || 'interactive.html'}</span>
+          <span class="fb-b-file-tag">Sandboxed</span>
+        </div>
+        <div class="fb-b-embed-prev">
+          <button type="button" class="fb-b-btn" onclick="fbBlockMountPreview('${id}')">Load live preview</button>
+        </div>
+        <div class="fb-b-media-actions">
+          <label class="fb-b-btn">Replace file<input type="file" accept=".html,.htm,text/html" onchange="fbBlockUpload('${id}','embed',this)"></label>
+          <button type="button" class="fb-b-btn" onclick="fbBlockClear('${id}')">Remove file</button>
+        </div>
+      </div>` : drop('embed', '.html,.htm,text/html', 'Upload an interactive HTML file', 'A single self-contained .html file · up to 8 MB');
+    fields = `
+      <div class="fb-b-fields">
+        <input class="fb-b-caption" placeholder="Caption (optional)" maxlength="400" value="${esc(q.caption)}" oninput="fbBlockSet('${id}','caption',this.value)">
+        <select class="fb-b-height" title="Height shown to respondents" onchange="fbBlockSet('${id}','height',parseInt(this.value,10))">${opts(FB_EMBED_HEIGHTS, Number(q.height) || 420)}</select>
+      </div>`;
+  }
+
+  return `
+  <div class="fb-question-card fb-block-card" data-sidx="${sIdx}" data-qidx="${qIdx}" data-bid="${id}" ondragover="fbQuestionDragOver(event,${sIdx},${qIdx})" ondrop="fbQuestionDrop(event,${sIdx},${qIdx})">
+    <div class="fb-q-row">
+      <span class="fb-drag-handle" draggable="true" title="Drag to reorder" ondragstart="fbQuestionDragStart(event,${sIdx},${qIdx})" ondragend="fbQuestionDragEnd()">${FB_DRAG_HANDLE_SVG}</span>
+      <span class="fb-b-badge">${isImg ? FB_ICON_IMAGE : FB_ICON_CODE}</span>
+      <span class="fb-b-title">${isImg ? 'Image' : 'Interactive HTML'}</span>
+      <span class="fb-b-note">Display only — no answer collected</span>
+      <button class="fb-q-delete" onclick="syncFBState();removeFBQuestion(${sIdx},${qIdx})" title="Remove">✕</button>
+    </div>
+    ${body}
+    ${fields}
+  </div>`;
+}
+
 // Mirrors server's parseFormSchema() — normalizes legacy flat question arrays
 // and new sections-based forms into one uniform {version, sections} shape.
 function clientParseFormSchema(rawQuestions) {
@@ -8572,7 +8761,7 @@ function renderFBTargetEmailPicker() {
 function clientFlattenAllQuestions(rawQuestions) {
   const { sections } = clientParseFormSchema(rawQuestions);
   const out = [];
-  for (const s of sections) for (const q of (s.questions || [])) out.push(q);
+  for (const s of sections) for (const q of (s.questions || [])) if (!fbIsBlock(q)) out.push(q);
   return out;
 }
 
@@ -8592,7 +8781,7 @@ function clientComputeSectionPath(sections, answers) {
     if (seen.has(current.id)) break;
     seen.add(current.id);
     visitedSectionIds.push(current.id);
-    for (const q of current.questions || []) questions.push(q);
+    for (const q of current.questions || []) if (!fbIsBlock(q)) questions.push(q);
     if (current.is_paid && Number(current.amount_paise) > 0) requiredAmountPaise += Number(current.amount_paise);
     let nextId = null;
     for (const q of current.questions || []) {
@@ -8954,6 +9143,16 @@ function syncFBState() {
       if (labelEl) q.label = labelEl.value;
       if (typeEl) q.type = typeEl.value;
       if (reqEl) q.required = reqEl.checked;
+      if (fbIsBlock(q)) {
+        const capEl = qCard.querySelector('.fb-b-caption');
+        const hEl = qCard.querySelector('.fb-b-height');
+        const wEl = qCard.querySelector('.fb-b-width');
+        const aEl = qCard.querySelector('.fb-b-align');
+        if (capEl) q.caption = capEl.value;
+        if (hEl) q.height = parseInt(hEl.value, 10) || 420;
+        if (wEl) q.width = wEl.value;
+        if (aEl) q.align = aEl.value;
+      }
       if (branchToggleEl) {
         if (!q.branch) q.branch = { enabled: false, map: {} };
         q.branch.enabled = branchToggleEl.checked;
@@ -8989,6 +9188,7 @@ function renderFBSections() {
     const hasBranchQuestion = (section.questions || []).some(q => q.type === 'radio' && q.branch && q.branch.enabled);
 
     const questionsHtml = (section.questions || []).map((q, qIdx) => {
+      if (fbIsBlock(q)) return fbRenderBlockCard(q, sIdx, qIdx, esc);
       const branchEnabled = q.type === 'radio' && q.branch && q.branch.enabled;
       const branchOptionsHtml = branchEnabled ? `
         <div class="fb-branch-options">
@@ -9009,7 +9209,7 @@ function renderFBSections() {
       <div class="fb-question-card" data-sidx="${sIdx}" data-qidx="${qIdx}" ondragover="fbQuestionDragOver(event,${sIdx},${qIdx})" ondrop="fbQuestionDrop(event,${sIdx},${qIdx})">
         <div class="fb-q-row">
           <span class="fb-drag-handle" draggable="true" title="Drag to reorder" ondragstart="fbQuestionDragStart(event,${sIdx},${qIdx})" ondragend="fbQuestionDragEnd()">${FB_DRAG_HANDLE_SVG}</span>
-          <div class="fb-q-num">${qIdx + 1}</div>
+          <div class="fb-q-num">${(section.questions || []).slice(0, qIdx).filter(x => !fbIsBlock(x)).length + 1}</div>
           <input class="fb-q-label" placeholder="Question label..." value="${esc(q.label)}"
             oninput="syncFBQuestionLabel(${sIdx},${qIdx},this.value)">
           <select class="fb-q-type" onchange="fbQuestionTypeChange(${sIdx},${qIdx},this.value)">
@@ -9064,7 +9264,11 @@ function renderFBSections() {
         </div>
       </div>
       <div class="fb-section-questions" ondragover="fbSectionQuestionsDragOver(event)" ondrop="fbSectionQuestionsDrop(event,${sIdx})">${questionsHtml}</div>
-      <button class="fb-add-q-btn-sm" onclick="syncFBState();addFBQuestion(${sIdx})">+ Add Question</button>
+      <div class="fb-add-row">
+        <button class="fb-add-q-btn-sm" onclick="syncFBState();addFBQuestion(${sIdx})">+ Add Question</button>
+        <button class="fb-add-q-btn-sm" onclick="addFBBlock(${sIdx},'media_image')" title="Add an image (shown to respondents, not a question)">${FB_ICON_IMAGE} Add Image</button>
+        <button class="fb-add-q-btn-sm" onclick="addFBBlock(${sIdx},'media_embed')" title="Add an interactive HTML page (3D viewer, demo, etc.)">${FB_ICON_CODE} Add Interactive HTML</button>
+      </div>
       <div class="fb-section-footer">
         <label class="fb-pay-toggle-row">
           <span class="fb-toggle">
@@ -9104,6 +9308,11 @@ async function saveFormBuilder() {
       return;
     }
     for (const q of s.questions || []) {
+      if (fbIsBlock(q)) {
+        if (q.type === 'media_image' && !fbSafeHttps(q.url)) { alert('An image block in "' + (s.title || 'Untitled section') + '" has no image yet — upload one or remove the block.'); return; }
+        if (q.type === 'media_embed' && !fbIsUuid(q.embed_id)) { alert('An interactive HTML block in "' + (s.title || 'Untitled section') + '" has no file yet — upload one or remove the block.'); return; }
+        continue;
+      }
       if ((q.type === 'radio' || q.type === 'checkbox') && (!q.options || !q.options.filter(o => o.trim()).length)) {
         alert(`Question "${q.label || 'Untitled question'}" needs at least one option.`);
         return;
@@ -9115,7 +9324,7 @@ async function saveFormBuilder() {
     id: s.id,
     title: s.title || '',
     description: s.description || '',
-    questions: (s.questions || []).map(q => ({
+    questions: (s.questions || []).map(q => fbIsBlock(q) ? fbCleanBlock(q) : ({
       id: q.id, label: q.label, type: q.type, required: !!q.required,
       options: q.options || [],
       ...(q.type === 'radio' && q.branch && q.branch.enabled ? { branch: { enabled: true, map: q.branch.map || {} } } : {}),
@@ -10214,7 +10423,76 @@ async function rfStartPayment(section) {
   }
 }
 
+// ── Media blocks on the public form (display-only; see MEDIA BLOCKS above) ──
+function kfsEscAttr(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+function buildFormBlock(q) {
+  const cap = (q.caption || '').toString().trim();
+  const bid = kfsEscAttr(q.id);
+  if (q.type === 'media_image') {
+    if (!/^https:\/\//i.test(q.url || '')) return '';
+    const w = ['sm', 'md', 'lg', 'full'].indexOf(q.width) !== -1 ? q.width : 'full';
+    const a = ['left', 'center', 'right'].indexOf(q.align) !== -1 ? q.align : 'center';
+    return `<figure class="reg-media reg-media--${w} reg-media--${a}" data-bid="${bid}">
+      <img src="${kfsEscAttr(q.url)}" alt="${kfsEscAttr(cap)}" loading="lazy" decoding="async">
+      ${cap ? `<figcaption class="reg-media-cap">${kfsEscAttr(cap)}</figcaption>` : ''}
+    </figure>`;
+  }
+  if (q.type === 'media_embed') {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(q.embed_id || '')) return '';
+    const h = Math.min(900, Math.max(200, parseInt(q.height, 10) || 420));
+    const title = kfsEscAttr(cap || 'Interactive content');
+    return `<figure class="reg-media reg-embed" data-bid="${bid}">
+      <div class="reg-embed-frame" style="--embed-h:${h}px">
+        <iframe src="/form-embed/${q.embed_id}" title="${title}" sandbox="allow-scripts" loading="lazy" referrerpolicy="no-referrer" tabindex="-1"></iframe>
+        <button type="button" class="reg-embed-gate" onclick="kfsEmbedActivate(this)" aria-label="Interact with: ${title}">
+          <span class="reg-embed-gate-pill"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11V6a2 2 0 0 1 4 0v5"/><path d="M13 10V8a2 2 0 0 1 4 0v6a6 6 0 0 1-6 6h-1a6 6 0 0 1-5-3l-2-4a2 2 0 0 1 3-2l2 2"/></svg>Tap to interact</span>
+        </button>
+        <div class="reg-embed-bar" hidden>
+          <button type="button" class="reg-embed-btn reg-embed-fs" onclick="kfsEmbedFullscreen(this)">Fullscreen</button>
+          <button type="button" class="reg-embed-btn" onclick="kfsEmbedDeactivate(this)">Done</button>
+        </div>
+      </div>
+      ${cap ? `<figcaption class="reg-media-cap">${kfsEscAttr(cap)}</figcaption>` : ''}
+    </figure>`;
+  }
+  return '';
+}
+// The embed starts "locked" (a button covers it, iframe ignores the pointer) so
+// that touch-dragging or scrolling the form never gets trapped inside a 3D
+// canvas. Tapping activates it; "Done" hands scrolling back to the form.
+function kfsEmbedActivate(btn) {
+  const frame = btn.closest('.reg-embed-frame');
+  if (!frame) return;
+  frame.classList.add('is-active');
+  btn.hidden = true;
+  const bar = frame.querySelector('.reg-embed-bar'); if (bar) bar.hidden = false;
+  const fs = frame.querySelector('.reg-embed-fs');
+  if (fs && !(document.fullscreenEnabled || document.webkitFullscreenEnabled)) fs.hidden = true;
+  const ifr = frame.querySelector('iframe');
+  if (ifr) { ifr.tabIndex = 0; try { ifr.focus(); } catch (e) {} }
+}
+function kfsEmbedDeactivate(el) {
+  const frame = el.closest('.reg-embed-frame');
+  if (!frame) return;
+  if (document.fullscreenElement === frame && document.exitFullscreen) document.exitFullscreen();
+  frame.classList.remove('is-active');
+  const bar = frame.querySelector('.reg-embed-bar'); if (bar) bar.hidden = true;
+  const gate = frame.querySelector('.reg-embed-gate');
+  if (gate) { gate.hidden = false; try { gate.focus({ preventScroll: true }); } catch (e) {} }
+  const ifr = frame.querySelector('iframe'); if (ifr) ifr.tabIndex = -1;
+}
+function kfsEmbedFullscreen(el) {
+  const frame = el.closest('.reg-embed-frame');
+  if (!frame) return;
+  if (document.fullscreenElement) { document.exitFullscreen && document.exitFullscreen(); return; }
+  const req = frame.requestFullscreen || frame.webkitRequestFullscreen;
+  if (req) { try { req.call(frame); } catch (e) {} }
+}
+
 function buildRegField(q, errId='rf-submit-error') {
+  if (q && (q.type === 'media_image' || q.type === 'media_embed')) return buildFormBlock(q);
   const req = q.required ? `<span class="req-dot">*</span>` : '';
   const label = `<div class="reg-field-label">${q.label || 'Question'}${req}</div>`;
 
