@@ -157,12 +157,18 @@
     var more = el('details', 'kp-more');
     more.innerHTML = '<summary>Paid but not updating?</summary><form novalidate><input inputmode="numeric" maxlength="12" autocomplete="off" placeholder="12-digit UTR / reference no." aria-label="UTR reference number"><button type="submit">Submit</button></form><div class="kp-err" role="alert"></div>';
     var form = more.querySelector('form'), utrIn = more.querySelector('input'), utrBtn = more.querySelector('button'), utrErr = more.querySelector('.kp-err');
-    pay.append(eyebrow, title, amount, hint, qrWrap, app, status, more);
-    // Auto-confirm window is 90 seconds. After that, open the UTR box so the buyer can submit the reference.
+    var cancelBtn = el('button', 'kp-btn kp-ghost', 'Cancel'); cancelBtn.type = 'button'; cancelBtn.hidden = true;
+    pay.append(eyebrow, title, amount, hint, qrWrap, app, status, more, cancelBtn);
+    // 90-second auto-confirm window. The server sends ui_exp; fall back to 90s from now if it is missing.
+    var uiEnd = order.ui_exp || (Date.now() + 90000);
+    // Time is up: open the UTR box and offer Cancel. Polling continues, so a bank SMS can still confirm the payment.
     timers.push(setTimeout(function () {
       if (finished || !open) return;
-      more.open = true; stText.textContent = 'Still not confirmed? Enter your 12-digit UTR below';
-    }, 90000));
+      more.open = true;
+      stText.textContent = 'Time is up. If you have paid, enter your 12-digit UTR below. If not, cancel.';
+      cancelBtn.hidden = false;
+    }, Math.max(0, uiEnd - Date.now())));
+    cancelBtn.addEventListener('click', function () { close('cancel'); });
     sheet.appendChild(pay);
 
     /* done + failed panels */
@@ -260,7 +266,7 @@
 
     /* 90-second auto-confirm window. At zero the UTR prompt opens (see timer above); the payment itself stays open. */
     function tick() {
-      var end = order.ui_exp || 0, left = end - Date.now();
+      var left = uiEnd - Date.now();
       if (left <= 0) { timer.textContent = ''; clearInterval(tickT); return; }
       timer.textContent = mmss(left);
     }
