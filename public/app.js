@@ -10309,7 +10309,7 @@ function rfVerifyingHtml(amountPaise) {
         </svg>
       </div>
       <div class="reg-success-title">Thank you</div>
-      <div class="reg-success-sub">We have recorded your payment${amt !== '0' ? ` of ₹${amt}` : ''} and will check it. We will get back to you by email soon.</div>
+      <div class="reg-success-sub">We have recorded your payment${amt !== '0' ? ` of ₹${amt}` : ''} and will check it. We will email you the confirmation soon.</div>
       <div style="display:flex;justify-content:center;margin-top:24px">
         <button data-action="closeRegForm" style="padding:11px 28px;background:var(--white);color:var(--black);border:none;border-radius:50px;font:inherit;font-size:13px;font-weight:600;cursor:pointer">Close</button>
       </div>
@@ -10353,6 +10353,7 @@ async function rfFinalSubmit(paymentPayload) {
 
       // KFS Pay: UTR sent, bank credit not confirmed yet. Hold the seat, don't mark as registered.
       if (res.status === 202 || data.pending) {
+        ['rf-progress', 'rf-fee-note', 'rf-tc-row', 'rf-tc-error', 'rf-submit-row'].forEach(id => { const n = document.getElementById(id); if (n) n.style.display = 'none'; });
         document.getElementById('rf-body').innerHTML = rfVerifyingHtml(data.amount_paise);
         return;
       }
@@ -10851,7 +10852,7 @@ function sfThanksHtml() {
         </svg>
       </div>
       <div class="reg-success-title">Thank you</div>
-      <div class="reg-success-sub">We have recorded your submission and payment reference. We will check it and get back to you by email soon.</div>
+      <div class="reg-success-sub">We have recorded your submission and payment reference. We will check it and email you the confirmation soon.</div>
     </div>`;
 }
 
@@ -10880,6 +10881,7 @@ async function sfFinalSubmit(paymentPayload) {
       document.getElementById('sf-progress').style.display = 'none';
       document.getElementById('sf-fee-note').style.display = 'none';
       document.getElementById('sf-submit-row').style.display = 'none';
+      ['sf-tc-row', 'sf-tc-error'].forEach(id => { const n = document.getElementById(id); if (n) n.style.display = 'none'; });
       document.getElementById('sf-body').innerHTML = sfThanksHtml();
       return;
     }
