@@ -13475,6 +13475,7 @@ async function kfsCreateOrderResponse(cfg, amountPaise, scope, ref, note) {
     pay_amount_paise: Math.round(Number(j.pay_amount || j.amount) * 100),
     upi_link: j.upi_link,
     exp: j.exp,
+    ui_exp: j.ui_exp,
     merchant: j.merchant,
   };
 }
