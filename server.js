@@ -12095,8 +12095,13 @@ app.post(
   requireSection("wrapped"),
   async (req, res) => {
     const config = req.body;
-    if (typeof config !== "object")
+    if (!config || typeof config !== "object")
       return res.status(400).json({ error: "Invalid config" });
+    // The soundtrack link must be a plain https URL (the browser refuses anything else anyway).
+    if (typeof config.music_url === "string") {
+      const mu = config.music_url.trim();
+      config.music_url = /^https:\/\/\S+$/i.test(mu) && mu.length < 600 ? mu : "";
+    }
     await supabase
       .from("settings")
       .upsert(
@@ -12111,6 +12116,27 @@ app.post(
       "KFS Wrapped Config",
     ).catch(e => console.error("[activity]", e.message));
     res.json({ success: true });
+  },
+);
+
+// Admin: signed params so the browser can upload the Wrapped soundtrack (mp3/m4a/ogg/wav)
+// straight to Cloudinary. Audio lives under Cloudinary's "video" resource type, and
+// res.cloudinary.com is already allowed in mediaSrc, so no CSP change is needed.
+app.get(
+  "/api/admin/wrapped/music/sign",
+  requireSection("wrapped"),
+  (req, res) => {
+    const timestamp = Math.round(Date.now() / 1000);
+    const folder = "kfs-media/wrapped-music";
+    const signature = cloudinary.utils.api_sign_request(
+      { timestamp, folder },
+      process.env.CLOUDINARY_API_SECRET,
+    );
+    res.json({
+      timestamp, folder, signature,
+      api_key: process.env.CLOUDINARY_API_KEY,
+      cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+    });
   },
 );
 
