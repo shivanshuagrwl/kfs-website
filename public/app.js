@@ -12910,6 +12910,12 @@ async function shareWrappedCard() {
   const BODY = '"Helvetica Neue", Helvetica, Arial, sans-serif';
 
   const W = 1080, H = 1920, PAD = 84;
+  // Instagram / WhatsApp / Snapchat stories paint their own UI over the top and bottom of the
+  // frame (back arrow + profile row up top, reply bar / caption below). Everything that matters
+  // stays inside this safe area, so none of it can be covered or cropped.
+  const SAFE_T = 270, SAFE_B = H - 360;
+  const CONTENT_T = SAFE_T + 150;   // clear of the wordmark + progress bar
+  const CONTENT_B = SAFE_B - 150;   // clear of the footer
   canvas.width = W; canvas.height = H;
   const ctx = canvas.getContext('2d');
 
@@ -12925,54 +12931,79 @@ async function shareWrappedCard() {
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
 
   // wordmark + progress
+  const maxW = W - PAD * 2;
   ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = t.fg; ctx.globalAlpha = .7;
   ctx.font = `500 30px ${MONO}`;
-  ctx.fillText('KIIT FILM SOCIETY', PAD, 118);
+  ctx.fillText('KIIT FILM SOCIETY', PAD, SAFE_T + 44, maxW);
   ctx.globalAlpha = 1;
   const n = _wrappedCards.length, gap = 8, barW = (W - PAD * 2 - gap * (n - 1)) / n;
   _wrappedCards.forEach((_, i) => {
     ctx.globalAlpha = i === _wrappedIndex ? 1 : i < _wrappedIndex ? .55 : .18;
     ctx.fillStyle = t.fg;
-    ctx.fillRect(PAD + i * (barW + gap), 150, barW, 6);
+    ctx.fillRect(PAD + i * (barW + gap), SAFE_T + 78, barW, 6);
   });
   ctx.globalAlpha = 1;
 
-  // main content, anchored to the lower part of the frame
+  // main content, anchored to the lower part of the safe area
   const s = card.share || { big: 'KFS', label: String(yearStr), sub: '' };
-  const maxW = W - PAD * 2;
+  const bigText = String(s.big);
+  const bigLines = bigText.split('\n');
+  const subText = String(s.sub || '');
+  const setBig = sz => { ctx.font = `400 ${sz}px ${DISPLAY}`; };
+  const widest = ls => Math.max.apply(null, ls.map(l => ctx.measureText(l).width));
+
+  // 1) biggest size where every explicit line fits the width (same rule as before)
   let size = 300;
-  const bigLines = String(s.big).split('\n');
-  const fit = () => { ctx.font = `400 ${size}px ${DISPLAY}`; return Math.max.apply(null, bigLines.map(l => ctx.measureText(l).width)); };
-  while (size > 96 && fit() > maxW) size -= 6;
-  // very long titles: wrap instead of shrinking to nothing
-  let lines = bigLines;
-  if (fit() > maxW) { ctx.font = `400 ${size}px ${DISPLAY}`; lines = _wWrapText(ctx, s.big, maxW); }
-  lines = lines.slice(0, 4);
+  setBig(size);
+  while (size > 96 && widest(bigLines) > maxW) { size -= 6; setBig(size); }
+  const wrapBig = widest(bigLines) > maxW;   // only very long titles need wrapping
+  let subSize = 40;
 
-  const subSize = 40;
-  ctx.font = `400 ${subSize}px ${BODY}`;
-  const subLines = s.sub ? _wWrapText(ctx, s.sub, maxW * .86).slice(0, 4) : [];
-  const blockH = lines.length * size * .98 + (s.label ? 70 : 0) + (subLines.length ? subLines.length * 56 + 34 : 0);
-  let y = Math.max(560, H * .72 - blockH);
+  // 2) lay the whole block out, then shrink until ALL of it fits the safe area.
+  //    Nothing is ever dropped: no line limits, no "…".
+  const build = (sz, ssz) => {
+    setBig(sz);
+    const ls = wrapBig ? _wWrapText(ctx, bigText, maxW) : bigLines;
+    const bw = widest(ls);
+    ctx.font = `400 ${ssz}px ${BODY}`;
+    const sl = subText ? _wWrapText(ctx, subText, maxW * .92) : [];
+    const lh = Math.round(ssz * 1.4);
+    return {
+      ls, sl, lh, bw, sw: sl.length ? widest(sl) : 0,
+      h: (s.label ? 70 : 0) + ls.length * sz * .98 + (sl.length ? 34 + sl.length * lh : 0) + 14,
+    };
+  };
+  let m = build(size, subSize);
+  for (let i = 0; i < 90 && (m.h > CONTENT_B - CONTENT_T || m.bw > maxW || m.sw > maxW); i++) {
+    if (m.bw > maxW) size = Math.max(32, size - 4);                    // one huge unbreakable word
+    else if (m.sw > maxW) subSize = Math.max(20, subSize - 1);
+    else if (subSize > 30 && m.sl.length) subSize -= 2;                // body copy gives way first
+    else if (size > 64) size -= 6;
+    else if (subSize > 24 && m.sl.length) subSize -= 1;
+    else if (size > 40) size -= 4;
+    else break;
+    m = build(size, subSize);
+  }
 
+  let y = Math.max(CONTENT_T, CONTENT_B - m.h);
   if (s.label) {
     ctx.fillStyle = t.ac; ctx.font = `500 36px ${MONO}`;
-    ctx.fillText(s.label, PAD, y); y += 40;
+    ctx.fillText(s.label, PAD, y + 30, maxW); y += 70;
   }
-  ctx.fillStyle = t.fg; ctx.font = `400 ${size}px ${DISPLAY}`;
-  lines.forEach(l => { y += size * .98; ctx.fillText(l, PAD, y); });
-  if (subLines.length) {
+  ctx.fillStyle = t.fg; setBig(size);
+  m.ls.forEach(l => { y += size * .98; ctx.fillText(l, PAD, y, maxW); });
+  if (m.sl.length) {
     y += 34;
     ctx.globalAlpha = .85; ctx.font = `400 ${subSize}px ${BODY}`;
-    subLines.forEach(l => { y += 56; ctx.fillText(l, PAD, y); });
+    m.sl.forEach(l => { y += m.lh; ctx.fillText(l, PAD, y, maxW); });
     ctx.globalAlpha = 1;
   }
 
-  // footer
+  // footer (above the reply bar / caption area)
   ctx.fillStyle = t.fg; ctx.globalAlpha = .65; ctx.font = `500 30px ${MONO}`;
-  ctx.fillText(`${_wName() ? _wName() + ' \u00B7 ' : ''}KFS Wrapped ${yearStr}`, PAD, H - 118);
-  ctx.fillText('kiitfilmsociety.in/wrapped', PAD, H - 72);
+  ctx.fillText(`${_wName() ? _wName() + ' \u00B7 ' : ''}KFS Wrapped ${yearStr}`, PAD, SAFE_B - 46, maxW);
+  ctx.fillText('kiitfilmsociety.in/wrapped', PAD, SAFE_B, maxW);
   ctx.globalAlpha = 1;
 
   canvas.toBlob(async blob => {
@@ -13033,6 +13064,7 @@ async function loadWrappedAdminSection() {
     if (mOn) mOn.checked = config.music_enabled !== false;
     if (mUrl) mUrl.value = config.music_url || '';
     if (mTitle) mTitle.value = config.music_title || '';
+    wrappedMusicSync();
     if (noteEl) noteEl.value = config.family_note || '';
 
     // Enabled toggle (default true if not set)
@@ -13229,6 +13261,105 @@ async function saveWrappedConfig() {
     showAdminError('Wrapped save failed: ' + e.message);
   } finally {
     if (saveBtn) { saveBtn.textContent = origText; saveBtn.disabled = false; }
+  }
+}
+
+// ── Wrapped soundtrack: upload an audio file straight to Cloudinary ───────────
+// Same signed direct-upload flow as the About Us video: the file never passes through our server.
+// The resulting URL is dropped into the "music link" field and published with the normal Save button.
+const W_MUSIC_MAX_MB = 40;
+function triggerClick_wrapped_music_file() { document.getElementById('wrapped-music-file')?.click(); }
+
+function wrappedMusicSync() {
+  const url = (document.getElementById('wrapped-cfg-music-url')?.value || '').trim();
+  const valid = /^https:\/\//i.test(url);
+  const status = document.getElementById('wrapped-music-upload-status');
+  const clear = document.getElementById('wrapped-music-clear-btn');
+  const pv = document.getElementById('wrapped-cfg-music-preview');
+  if (status && !status.dataset.busy) {
+    status.textContent = !url ? 'Using the default track'
+      : !valid ? 'Link must start with https://'
+      : /res\.cloudinary\.com/i.test(url) ? 'Custom track uploaded' : 'Custom link';
+  }
+  if (clear) clear.hidden = !url;
+  if (pv) {
+    if (valid) { if (pv.getAttribute('src') !== url) pv.src = url; pv.hidden = false; }
+    else { try { pv.pause(); } catch (e) {} pv.removeAttribute('src'); pv.hidden = true; }
+  }
+}
+
+function clearWrappedMusic() {
+  const urlEl = document.getElementById('wrapped-cfg-music-url');
+  if (urlEl) urlEl.value = '';
+  wrappedMusicSync();
+  _showShareToast('Default track restored. Press Save to publish.');
+}
+
+async function uploadWrappedMusic(inputEl) {
+  const file = inputEl.files && inputEl.files[0];
+  if (!file) return;
+  const looksAudio = /^audio\//.test(file.type) || /\.(mp3|m4a|aac|ogg|oga|opus|wav|webm)$/i.test(file.name);
+  if (!looksAudio) { showAdminError('Please choose an audio file (MP3, M4A, OGG or WAV).'); inputEl.value = ''; return; }
+  if (file.size > W_MUSIC_MAX_MB * 1024 * 1024) {
+    showAdminError(`That file is ${(file.size / 1048576).toFixed(0)} MB. Keep it under ${W_MUSIC_MAX_MB} MB (a 3 to 4 minute MP3 is usually 4 to 8 MB).`);
+    inputEl.value = ''; return;
+  }
+  const btn = document.getElementById('wrapped-music-upload-btn');
+  const status = document.getElementById('wrapped-music-upload-status');
+  const bar = document.getElementById('wrapped-music-upload-bar');
+  const fill = bar && bar.firstElementChild;
+  const setProgress = p => {
+    if (fill) fill.style.transform = `scaleX(${Math.max(0, Math.min(1, p))})`;
+    if (status) status.textContent = p >= 1 ? 'Processing…' : `Uploading… ${Math.round(p * 100)}%`;
+  };
+  if (btn) btn.disabled = true;
+  if (status) status.dataset.busy = '1';
+  if (bar) bar.hidden = false;
+  setProgress(0);
+  const authHeaders = { 'Authorization': 'Bearer ' + adminToken, 'X-CSRF-Token': _csrfToken || '' };
+  try {
+    // 1. signature from our server
+    const sres = await fetch('/api/admin/wrapped/music/sign', { credentials: 'include', headers: authHeaders });
+    const sig = await sres.json().catch(() => null);
+    if (!sres.ok || !sig) throw new Error((sig && sig.error) || 'Could not start upload');
+
+    // 2. file straight to Cloudinary (audio is stored under its "video" resource type)
+    const fd = new FormData();
+    fd.append('file', file, file.name);
+    fd.append('api_key', sig.api_key);
+    fd.append('timestamp', sig.timestamp);
+    fd.append('folder', sig.folder);
+    fd.append('signature', sig.signature);
+    const result = await new Promise((resolve, reject) => {
+      const x = new XMLHttpRequest();
+      x.open('POST', `https://api.cloudinary.com/v1_1/${sig.cloud_name}/video/upload`);
+      x.upload.onprogress = e => { if (e.lengthComputable) setProgress(e.loaded / e.total); };
+      x.onload = () => {
+        let j = null; try { j = JSON.parse(x.responseText); } catch (e) {}
+        if (x.status >= 200 && x.status < 300 && j && j.secure_url) resolve(j);
+        else reject(new Error((j && j.error && j.error.message) || 'Upload failed'));
+      };
+      x.onerror = () => reject(new Error('Network error while uploading'));
+      x.send(fd);
+    });
+
+    // 3. fill the field; it goes live with the Save button like every other Wrapped setting
+    const urlEl = document.getElementById('wrapped-cfg-music-url');
+    if (urlEl) urlEl.value = result.secure_url;
+    const onEl = document.getElementById('wrapped-cfg-music-enabled');
+    if (onEl) onEl.checked = true;
+    if (status) delete status.dataset.busy;
+    wrappedMusicSync();
+    _showShareToast('Track uploaded. Press Save to publish it.');
+  } catch (e) {
+    if (status) delete status.dataset.busy;
+    wrappedMusicSync();
+    showAdminError('Music upload failed: ' + (e.message || 'unknown error'));
+  } finally {
+    if (btn) btn.disabled = false;
+    if (bar) { bar.hidden = true; if (fill) fill.style.transform = 'scaleX(0)'; }
+    if (status) delete status.dataset.busy;
+    inputEl.value = '';
   }
 }
 
