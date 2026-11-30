@@ -2999,6 +2999,18 @@ body.light-mode .perm-check-item:hover{background:rgba(0,0,0,.04)}
 @keyframes wEq{from{transform:scaleY(.22)}to{transform:scaleY(1)}}
 .wrapped-music-credit{font:400 11.5px/1.45 var(--w-mono);color:var(--grey);text-align:center;margin:10px auto 0;max-width:min(92vw,440px);padding:0 12px;text-wrap:balance}
 .wrapped-music-credit[hidden]{display:none}
+/* Wrapped admin: soundtrack upload */
+.w-up-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.w-up-row [hidden]{display:none!important}
+.w-up-row .btn,.w-up-row .btn-sm{transition:transform .14s cubic-bezier(.23,1,.32,1),background-color .15s ease,color .15s ease,border-color .15s ease}
+.w-up-row .btn:active:not(:disabled),.w-up-row .btn-sm:active{transform:scale(.97)}
+.w-up-row .btn:disabled{opacity:.5;cursor:progress}
+.w-up-status{font-size:13px;color:var(--grey);min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.w-up-bar{height:3px;border-radius:2px;background:var(--border);overflow:hidden;margin-top:12px;max-width:420px}
+.w-up-bar[hidden],.w-up-audio[hidden]{display:none}
+.w-up-bar i{display:block;height:100%;background:var(--white);transform:scaleX(0);transform-origin:left center;transition:transform .2s linear}
+.w-up-audio{display:block;width:100%;max-width:420px;height:40px;margin-top:12px;color-scheme:dark}
+@media (prefers-reduced-motion:reduce){.w-up-bar i,.w-up-row .btn,.w-up-row .btn-sm{transition:none}}
 @media(max-width:380px){.wrapped-nav{gap:8px}.wrapped-share-btn{padding:11px 14px}}
 
 @media (prefers-reduced-motion:reduce){
@@ -6396,7 +6408,19 @@ KFS — KIIT Film Society"></textarea>
         <h3 style="font-size:14px;font-weight:700;margin-bottom:4px;color:var(--white)">Soundtrack &amp; Family Note</h3>
         <p style="font-size:12px;color:var(--grey);margin-bottom:16px">Soft background music starts when someone taps See Your Wrapped. Leave the link blank to use the default track (Dreamy Flashback by Kevin MacLeod, CC BY 4.0, credited on the page).</p>
         <div class="form-group"><label style="display:flex;align-items:center;gap:10px"><input type="checkbox" id="wrapped-cfg-music-enabled" checked> Play background music</label></div>
-        <div class="form-group"><label>Custom music link (direct https .mp3 / .ogg)</label><input type="text" id="wrapped-cfg-music-url" placeholder="https://… (its host must be allowed in mediaSrc in server.js)"></div>
+        <div class="form-group">
+          <label>Soundtrack file</label>
+          <div class="w-up-row">
+            <input type="file" id="wrapped-music-file" accept="audio/*,.mp3,.m4a,.aac,.ogg,.opus,.wav" style="display:none" data-onchange="uploadWrappedMusic(this)">
+            <button type="button" class="btn btn-secondary" id="wrapped-music-upload-btn" data-action="triggerClick_wrapped_music_file">+ Upload MP3</button>
+            <button type="button" class="btn-sm" id="wrapped-music-clear-btn" data-action="clearWrappedMusic" hidden>Use default track</button>
+            <span class="w-up-status" id="wrapped-music-upload-status" role="status" aria-live="polite">Using the default track</span>
+          </div>
+          <div class="w-up-bar" id="wrapped-music-upload-bar" hidden><i></i></div>
+          <audio class="w-up-audio" id="wrapped-cfg-music-preview" controls preload="none" hidden></audio>
+          <div style="font-size:12px;color:var(--grey);margin-top:8px">MP3, M4A, OGG or WAV, up to 40 MB. After the upload finishes, press Save at the bottom to publish it. Only upload music you have the rights to use.</div>
+        </div>
+        <div class="form-group"><label>Or a direct audio link (https .mp3 / .ogg)</label><input type="text" id="wrapped-cfg-music-url" data-oninput="wrappedMusicSync()" placeholder="https://… (uploads work everywhere; links only from res.cloudinary.com or incompetech.com)"></div>
         <div class="form-group"><label>Credit line (shown under the player)</label><input type="text" id="wrapped-cfg-music-title" placeholder="e.g. Song name by Artist, licence"></div>
         <div class="form-group"><label>Note from the KFS family (shown to everyone as a letter card)</label><textarea id="wrapped-cfg-note" rows="4" placeholder="Leave blank to use the default letter"></textarea></div>
       </div>
