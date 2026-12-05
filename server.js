@@ -8800,9 +8800,21 @@ const SUBMIT_END = "__submit__";
 // (A plain function declaration on purpose: it is hoisted, and it is also called
 //  from helpers defined earlier in the file.)
 function isFormBlock(q) {
-  return !!q && (q.type === "media_image" || q.type === "media_embed");
+  return !!q && (q.type === "media_image" || q.type === "media_embed" || q.type === "text_block");
 }
 const FORM_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Google Drive / Docs links: the only thing a "drive_link" question accepts.
+const DRIVE_LINK_RE = /^https:\/\/(drive|docs)\.google\.com\//i;
+function checkDriveLinkAnswers(questions, answers) {
+  for (const q of questions || []) {
+    if (q.type !== "drive_link") continue;
+    const v = typeof answers[q.id] === "string" ? answers[q.id].trim() : "";
+    if (v && (v.length > 2000 || !DRIVE_LINK_RE.test(v)))
+      return `"${q.label || q.id}" must be a Google Drive link (starting with https://drive.google.com/)`;
+  }
+  return null;
+}
 
 function parseFormSchema(rawQuestions) {
   let parsed;
@@ -8992,8 +9004,12 @@ function validateSectionsPayload(sections) {
         q.options = [];
         delete q.branch;
         q.label = typeof q.label === "string" ? q.label.slice(0, 200) : "";
-        q.caption = typeof q.caption === "string" ? q.caption.slice(0, 400) : "";
-        if (q.type === "media_image") {
+        q.caption = typeof q.caption === "string" ? q.caption.slice(0, q.type === "text_block" ? 2000 : 400) : "";
+        if (q.type === "text_block") {
+          if (!q.label.trim() && !q.caption.trim())
+            return `A text block in section "${s.title || s.id}" is empty`;
+          delete q.url; delete q.embed_id; delete q.height; delete q.name; delete q.width; delete q.align;
+        } else if (q.type === "media_image") {
           if (typeof q.url !== "string" || !/^https:\/\/res\.cloudinary\.com\//.test(q.url))
             return `An image block in section "${s.title || s.id}" has no uploaded image`;
           if (!["sm", "md", "lg", "full"].includes(q.width)) q.width = "full";
@@ -9008,6 +9024,11 @@ function validateSectionsPayload(sections) {
           delete q.url; delete q.width; delete q.align;
         }
         continue;
+      }
+      if (q.type === "drive_link") {
+        q.hint = typeof q.hint === "string" ? q.hint.slice(0, 300) : "";
+      } else {
+        delete q.hint;
       }
       if (
         (q.type === "radio" || q.type === "checkbox") &&
@@ -9699,6 +9720,8 @@ app.post("/api/events/:id/form/submit", strictWriteLimit, upload.any(), async (r
   //    for both required-field validation and the fee that's owed.
   const { sections, targetEmailQuestionId } = parseFormSchema(form.questions);
   const { questions, requiredAmountPaise } = computeSectionPath(sections, answers);
+  const dlErr = checkDriveLinkAnswers(questions, answers);
+  if (dlErr) return res.status(400).json({ error: dlErr });
 
   for (const q of questions) {
     if (!q.required) continue;
@@ -10160,6 +10183,8 @@ app.post("/api/events/:id/form/edit/submit", strictWriteLimit, upload.any(), asy
     for (const qid of uneditableIds) answers[qid] = prevAnswers[qid];
 
     const { questions } = computeSectionPath(sections, answers);
+    const dlErr = checkDriveLinkAnswers(questions, answers);
+    if (dlErr) return res.status(400).json({ error: dlErr });
     for (const q of questions) {
       if (!q.required) continue;
       if (q.type === "image") {
@@ -10574,6 +10599,8 @@ app.post("/api/forms/:slug/submit", strictWriteLimit, upload.any(), async (req, 
 
   const { sections, targetEmailQuestionId } = parseFormSchema(form.questions);
   const { questions, requiredAmountPaise } = computeSectionPath(sections, answers);
+  const dlErr = checkDriveLinkAnswers(questions, answers);
+  if (dlErr) return res.status(400).json({ error: dlErr });
 
   for (const q of questions) {
     if (!q.required) continue;
