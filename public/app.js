@@ -922,6 +922,18 @@ function renderTimelineCVNode(cv) {
   <\/div>`;
 }
 
+// Event cover image. A separate phone image is served to narrow screens when one
+// was uploaded; otherwise the desktop image is used everywhere. `mq` is the
+// max-width breakpoint at which the event card switches to its phone layout.
+function kfsEventCoverPicture(e, className, mq) {
+  if (!e.cover_image) return '';
+  const alt = (e.title || '').replace(/"/g, '&quot;');
+  const source = e.cover_image_mobile
+    ? `<source media="(max-width:${mq}px)" srcset="${e.cover_image_mobile}">`
+    : '';
+  return `<div class="${className}"><picture>${source}<img src="${e.cover_image}" alt="${alt}" loading="lazy"></picture></div>`;
+}
+
 function renderTimelineNode(e) {
   if (!window._eventRegistry) window._eventRegistry = {};
   window._eventRegistry[e.id] = e;
@@ -946,9 +958,7 @@ function renderTimelineNode(e) {
     }
   }
 
-  const coverHtml = e.cover_image
-    ? `<div class="et-cover"><img src="${e.cover_image}" alt="${(e.title||'').replace(/"/g,'&quot;')}" loading="lazy"><\/div>`
-    : '';
+  const coverHtml = kfsEventCoverPicture(e, 'et-cover', 640);
 
   const actionRow = soon
     ? `<div class="et-action-row"><button class="event-soon-btn" onclick="event.stopPropagation();openComingSoon('${e.id}',event)">Get ready →<\/button><\/div>`
@@ -1054,9 +1064,7 @@ function renderEventItem(e, full=false) {
   // Share
   const shareHtml = `<button class="event-share-btn" onclick="event.stopPropagation();shareEventById('${e.id}')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/><\/svg>Share<\/button>`;
   // Image column — always show if cover_image exists
-  const imgCol = e.cover_image
-    ? `<div class="event-cover-col"><img src="${e.cover_image}" alt="${e.title}"><\/div>`
-    : `<div class="event-cover-col" style="display:none"><\/div>`;
+  const imgCol = kfsEventCoverPicture(e, 'event-cover-col', 768) || `<div class="event-cover-col" style="display:none"><\/div>`;
   return `<div class="event-item${e.cover_image ? '' : ' event-item-no-img'}${soon ? ' event-soon' : ''}${hasLoc ? '' : ' event-item-no-loc'}" data-event-id="${e.id}"${soon ? ` role="button" tabindex="0" aria-label="${(e.title||'').replace(/"/g,'&quot;')} — coming soon" onclick="openComingSoon('${e.id}',event)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openComingSoon('${e.id}',event)}"` : ''}>
     <div class="event-date-block${soon?' event-date-soon':''}">
       <span class="event-day">${soon ? 'SOON' : day}<\/span>
@@ -4062,6 +4070,7 @@ function openEventModal(ev=null) {
   toggleEventWhatsappField();
   document.getElementById('event-upcoming').value = isComingSoon(ev) ? 'soon' : (ev?.is_upcoming ? 'true':'false');
   document.getElementById('event-cover').value='';
+  const _evCoverM = document.getElementById('event-cover-mobile'); if (_evCoverM) _evCoverM.value='';
   document.getElementById('event-recap').value = ev?.recap || '';
   window._eventModalCurrent = ev; // so togglePastFields knows the id even after dropdown changes
   toggleEventPastFields();
@@ -4124,6 +4133,8 @@ async function saveEvent() {
   fd.append('recap', document.getElementById('event-recap').value);
   const cover = document.getElementById('event-cover').files[0];
   if (cover) fd.append('cover', cover);
+  const coverMobile = document.getElementById('event-cover-mobile')?.files[0];
+  if (coverMobile) fd.append('cover_mobile', coverMobile);
   const url = id ? '/api/admin/events/'+id : '/api/admin/events';
   try {
     const res = await fetch(url,{method:id?'PUT':'POST', credentials:'include', headers:{'Authorization':'Bearer '+adminToken,'X-CSRF-Token':_csrfToken||''}, body:fd});
