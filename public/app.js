@@ -8441,7 +8441,7 @@ const FB_SUBMIT_END = '__submit__';
 //   media_embed : { id, type, embed_id, name, caption, height }
 // NOTE: type 'image' (no prefix) is the existing "respondent uploads a photo"
 // question. The media_ prefix keeps the two completely separate.
-const FB_BLOCK_TYPES = ['media_image', 'media_embed'];
+const FB_BLOCK_TYPES = ['media_image', 'media_embed', 'text_block'];
 function fbIsBlock(q) { return !!q && FB_BLOCK_TYPES.indexOf(q.type) !== -1; }
 
 const FB_MAX_IMG_BYTES = 10 * 1024 * 1024;
@@ -8450,6 +8450,7 @@ const FB_IMG_WIDTHS = [['sm', 'Small'], ['md', 'Medium'], ['lg', 'Large'], ['ful
 const FB_IMG_ALIGNS = [['left', 'Left'], ['center', 'Center'], ['right', 'Right']];
 const FB_EMBED_HEIGHTS = [[280, 'Compact'], [420, 'Standard'], [600, 'Tall'], [780, 'Extra tall']];
 const FB_ICON_IMAGE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>';
+const FB_ICON_TEXT = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="14" y2="12"/><line x1="4" y1="18" x2="18" y2="18"/></svg>';
 const FB_ICON_CODE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>';
 
 function fbSafeHttps(u) { return typeof u === 'string' && /^https:\/\//i.test(u); }
@@ -8469,7 +8470,8 @@ function addFBBlock(sIdx, type) {
   syncFBState();
   const id = 'b_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
   const base = { id, type, label: '', required: false, options: [], caption: '' };
-  _fbSections[sIdx].questions.push(type === 'media_image'
+  _fbSections[sIdx].questions.push(type === 'text_block' ? base
+    : type === 'media_image'
     ? { ...base, url: '', width: 'full', align: 'center' }
     : { ...base, embed_id: '', name: '', height: 420 });
   renderFBSections();
@@ -8547,13 +8549,34 @@ function fbBlockMountPreview(id) {
 
 // What actually gets saved for a block — whitelisted, never the whole object.
 function fbCleanBlock(q) {
+  if (q.type === 'text_block') return { id: q.id, type: 'text_block', label: (q.label || '').trim(), required: false, options: [], caption: (q.caption || '').trim() };
   const base = { id: q.id, type: q.type, label: '', required: false, options: [], caption: (q.caption || '').trim() };
   return q.type === 'media_image'
     ? { ...base, url: q.url || '', width: q.width || 'full', align: q.align || 'center' }
     : { ...base, embed_id: q.embed_id || '', name: q.name || '', height: Number(q.height) || 420 };
 }
 
+// Builder card for a display-only text block: a heading plus body text.
+function fbRenderTextBlockCard(q, sIdx, qIdx, esc) {
+  const id = esc(q.id);
+  return `
+  <div class="fb-question-card fb-block-card" data-sidx="${sIdx}" data-qidx="${qIdx}" data-bid="${id}" ondragover="fbQuestionDragOver(event,${sIdx},${qIdx})" ondrop="fbQuestionDrop(event,${sIdx},${qIdx})">
+    <div class="fb-q-row">
+      <span class="fb-drag-handle" draggable="true" title="Drag to reorder" ondragstart="fbQuestionDragStart(event,${sIdx},${qIdx})" ondragend="fbQuestionDragEnd()">${FB_DRAG_HANDLE_SVG}</span>
+      <span class="fb-b-badge">${FB_ICON_TEXT}</span>
+      <span class="fb-b-title">Text</span>
+      <span class="fb-b-note">Display only — no answer collected</span>
+      <button class="fb-q-delete" onclick="syncFBState();removeFBQuestion(${sIdx},${qIdx})" title="Remove">✕</button>
+    </div>
+    <div class="fb-b-fields">
+      <input class="fb-b-caption" placeholder="Heading (optional)" maxlength="200" value="${esc(q.label)}" oninput="fbBlockSet('${id}','label',this.value)">
+      <textarea class="fb-b-caption" placeholder="Text shown to respondents…" maxlength="2000" rows="4" style="resize:vertical;min-height:72px;font:inherit" oninput="fbBlockSet('${id}','caption',this.value)">${esc(q.caption)}</textarea>
+    </div>
+  </div>`;
+}
+
 function fbRenderBlockCard(q, sIdx, qIdx, esc) {
+  if (q.type === 'text_block') return fbRenderTextBlockCard(q, sIdx, qIdx, esc);
   const isImg = q.type === 'media_image';
   const id = esc(q.id);
   const opts = (list, cur) => list.map(([v, l]) => `<option value="${v}" ${String(cur) === String(v) ? 'selected' : ''}>${l}</option>`).join('');
@@ -9116,6 +9139,7 @@ function syncFBSectionPaidToggle(sIdx, val) { _fbSections[sIdx].is_paid = val; r
 function syncFBSectionAmount(sIdx, val) { _fbSections[sIdx].amount_rupees = val; }
 function syncFBQuestionLabel(sIdx, qIdx, val) { _fbSections[sIdx].questions[qIdx].label = val; }
 function syncFBQuestionReq(sIdx, qIdx, val) { _fbSections[sIdx].questions[qIdx].required = val; }
+function syncFBQuestionHint(sIdx, qIdx, val) { _fbSections[sIdx].questions[qIdx].hint = val; }
 function syncFBOptionVal(sIdx, qIdx, oIdx, val) {
   const q = _fbSections[sIdx].questions[qIdx];
   if (q.options) q.options[oIdx] = val;
@@ -9193,7 +9217,7 @@ function syncFBState() {
 function renderFBSections() {
   const wrap = document.getElementById('fb-sections');
   _fbQuestions = clientFlattenAllQuestions(JSON.stringify({ sections: _fbSections })); // keep response-viewer fallback in sync
-  const TYPE_LABELS = { text: 'Short Text', email: 'Email', phone: 'Phone Number', textarea: 'Long Text', radio: 'Multiple Choice', checkbox: 'Checkboxes', image: 'Image Upload' };
+  const TYPE_LABELS = { text: 'Short Text', email: 'Email', phone: 'Phone Number', textarea: 'Long Text', radio: 'Multiple Choice', checkbox: 'Checkboxes', image: 'Image Upload', drive_link: 'Google Drive Link' };
   const esc = s => (s || '').toString().replace(/"/g, '&quot;').replace(/</g, '&lt;');
   const escJs = s => esc(s).replace(/'/g, "\\'");
 
@@ -9250,6 +9274,7 @@ function renderFBSections() {
             <button class="fb-add-option" onclick="syncFBState();addFBOption(${sIdx},${qIdx})">+ Add option</button>
           </div>` : ''}
         ${q.type === 'image' ? `<div class="fb-image-hint">Respondents will upload an image file (JPEG, PNG, max 10MB)</div>` : ''}
+        ${q.type === 'drive_link' ? `<input class="fb-b-caption" placeholder="Describe the link wanted, e.g. Your CV as a PDF, shared as Anyone with the link" maxlength="300" value="${esc(q.hint || '')}" oninput="syncFBQuestionHint(${sIdx},${qIdx},this.value)">` : ''}
         ${q.type === 'radio' ? `
           <label class="fb-branch-toggle-row">
             <span class="fb-q-req-toggle">
@@ -9286,7 +9311,8 @@ function renderFBSections() {
       <div class="fb-add-row">
         <button class="fb-add-q-btn-sm" onclick="syncFBState();addFBQuestion(${sIdx})">+ Add Question</button>
         <button class="fb-add-q-btn-sm" onclick="addFBBlock(${sIdx},'media_image')" title="Add an image (shown to respondents, not a question)">${FB_ICON_IMAGE} Add Image</button>
-        <button class="fb-add-q-btn-sm" onclick="addFBBlock(${sIdx},'media_embed')" title="Add an interactive HTML page (3D viewer, demo, etc.)">${FB_ICON_CODE} Add Interactive HTML</button>
+        <button class="fb-add-q-btn-sm" onclick="addFBBlock(${sIdx},'text_block')" title="Add text shown to respondents (not a question)">${FB_ICON_TEXT} Add Text</button>
+        <button class="fb-add-q-btn-sm" onclick="addFBBlock(${sIdx},'media_embed')\" title="Add an interactive HTML page (3D viewer, demo, etc.)">${FB_ICON_CODE} Add Interactive HTML</button>
       </div>
       <div class="fb-section-footer">
         <label class="fb-pay-toggle-row">
@@ -9328,6 +9354,7 @@ async function saveFormBuilder() {
     }
     for (const q of s.questions || []) {
       if (fbIsBlock(q)) {
+        if (q.type === 'text_block' && !(q.label || '').trim() && !(q.caption || '').trim()) { alert('A text block in "' + (s.title || 'Untitled section') + '" is empty — type something or remove it.'); return; }
         if (q.type === 'media_image' && !fbSafeHttps(q.url)) { alert('An image block in "' + (s.title || 'Untitled section') + '" has no image yet — upload one or remove the block.'); return; }
         if (q.type === 'media_embed' && !fbIsUuid(q.embed_id)) { alert('An interactive HTML block in "' + (s.title || 'Untitled section') + '" has no file yet — upload one or remove the block.'); return; }
         continue;
@@ -9346,6 +9373,7 @@ async function saveFormBuilder() {
     questions: (s.questions || []).map(q => fbIsBlock(q) ? fbCleanBlock(q) : ({
       id: q.id, label: q.label, type: q.type, required: !!q.required,
       options: q.options || [],
+      ...(q.type === 'drive_link' ? { hint: (q.hint || '').trim() } : {}),
       ...(q.type === 'radio' && q.branch && q.branch.enabled ? { branch: { enabled: true, map: q.branch.map || {} } } : {}),
     })),
     next_section: s.next_section || '',
@@ -10208,15 +10236,21 @@ function rfShowTransientError(msg) {
   setTimeout(() => { btn.innerHTML = orig; btn.style.background = ''; updateRFPrimaryButton(); }, 2500);
 }
 
+// Drive links only: a "drive_link" answer must be a Google Drive / Docs URL.
+let _collectErrMsg = null;
+function isDriveLinkClient(v) { return /^https:\/\/(drive|docs)\.google\.com\//i.test(v) && v.length <= 2000; }
+
 function collectRFCurrentAnswers(section) {
+  _collectErrMsg = null;
   let valid = true;
   let firstInvalid = null;
   const collected = {};
   for (const q of section.questions || []) {
-    if (q.type === 'text' || q.type === 'email' || q.type === 'phone' || q.type === 'textarea') {
+    if (q.type === 'text' || q.type === 'email' || q.type === 'phone' || q.type === 'textarea' || q.type === 'drive_link') {
       const el = document.querySelector(`input[data-qid="${q.id}"], textarea[data-qid="${q.id}"]`);
       const val = el ? el.value.trim() : '';
       if (q.required && !val) { firstInvalid = firstInvalid || el; valid = false; }
+      if (q.type === 'drive_link' && val && !isDriveLinkClient(val)) { firstInvalid = firstInvalid || el; valid = false; _collectErrMsg = 'Please paste a Google Drive link'; }
       collected[q.id] = val;
     } else if (q.type === 'radio') {
       const checked = document.querySelector(`input[name="q_${q.id}"]:checked`);
@@ -10239,7 +10273,7 @@ async function rfPrimaryAction() {
   const { valid, firstInvalid, collected } = collectRFCurrentAnswers(section);
   if (!valid) {
     if (firstInvalid) firstInvalid.focus();
-    rfShowTransientError('Please fill all required fields');
+    rfShowTransientError(_collectErrMsg || 'Please fill all required fields');
     return;
   }
 
@@ -10450,6 +10484,14 @@ function kfsEscAttr(s) {
 function buildFormBlock(q) {
   const cap = (q.caption || '').toString().trim();
   const bid = kfsEscAttr(q.id);
+  if (q.type === 'text_block') {
+    const head = (q.label || '').toString().trim();
+    if (!head && !cap) return '';
+    return `<div class="reg-textblock" data-bid="${bid}" style="margin:18px 0">
+      ${head ? `<h3 class="reg-textblock-head" style="margin:0 0 8px;font-size:1.05em;font-weight:600">${kfsEscAttr(head)}</h3>` : ''}
+      ${cap ? `<div class="reg-textblock-body" style="white-space:pre-wrap;line-height:1.6;opacity:.9">${kfsEscAttr(cap)}</div>` : ''}
+    </div>`;
+  }
   if (q.type === 'media_image') {
     if (!/^https:\/\//i.test(q.url || '')) return '';
     const w = ['sm', 'md', 'lg', 'full'].indexOf(q.width) !== -1 ? q.width : 'full';
@@ -10512,7 +10554,7 @@ function kfsEmbedFullscreen(el) {
 }
 
 function buildRegField(q, errId='rf-submit-error') {
-  if (q && (q.type === 'media_image' || q.type === 'media_embed')) return buildFormBlock(q);
+  if (q && (q.type === 'media_image' || q.type === 'media_embed' || q.type === 'text_block')) return buildFormBlock(q);
   const req = q.required ? `<span class="req-dot">*</span>` : '';
   const label = `<div class="reg-field-label">${q.label || 'Question'}${req}</div>`;
 
@@ -10555,6 +10597,14 @@ function buildRegField(q, errId='rf-submit-error') {
         <div class="reg-image-upload-text">Click to upload image<br><span style="font-size:11px;opacity:.6">JPEG, PNG — max 10MB</span></div>
         <img class="reg-image-preview" id="img-preview-${q.id}" src="" alt="">
       </div>
+    </div>`;
+  }
+  if (q.type === 'drive_link') {
+    const hint = (q.hint || '').toString().trim();
+    return `<div class="reg-field" data-qid="${q.id}">
+      ${label}
+      ${hint ? `<div class="reg-field-hint" style="font-size:12.5px;opacity:.7;margin:-4px 0 8px;white-space:pre-wrap">${kfsEscAttr(hint)}</div>` : ''}
+      <input class="reg-input" type="text" inputmode="url" placeholder="https://drive.google.com/…" data-qid="${q.id}" ${q.required?'required':''} oninput="(function(){var e=document.getElementById('${errId}');if(e)e.style.display='none';})()">
     </div>`;
   }
   return `<div class="reg-field" data-qid="${q.id}">${label}<input class="reg-input" type="text" placeholder="Your answer" data-qid="${q.id}"></div>`;
@@ -10939,14 +10989,16 @@ function sfShowTransientError(msg) {
 }
 
 function collectSFCurrentAnswers(section) {
+  _collectErrMsg = null;
   let valid = true;
   let firstInvalid = null;
   const collected = {};
   for (const q of section.questions || []) {
-    if (q.type === 'text' || q.type === 'email' || q.type === 'phone' || q.type === 'textarea') {
+    if (q.type === 'text' || q.type === 'email' || q.type === 'phone' || q.type === 'textarea' || q.type === 'drive_link') {
       const el = document.querySelector(`input[data-qid="${q.id}"], textarea[data-qid="${q.id}"]`);
       const val = el ? el.value.trim() : '';
       if (q.required && !val) { firstInvalid = firstInvalid || el; valid = false; }
+      if (q.type === 'drive_link' && val && !isDriveLinkClient(val)) { firstInvalid = firstInvalid || el; valid = false; _collectErrMsg = 'Please paste a Google Drive link'; }
       collected[q.id] = val;
     } else if (q.type === 'radio') {
       const checked = document.querySelector(`input[name="q_${q.id}"]:checked`);
@@ -10969,7 +11021,7 @@ async function sfPrimaryAction() {
   const { valid, firstInvalid, collected } = collectSFCurrentAnswers(section);
   if (!valid) {
     if (firstInvalid) firstInvalid.focus();
-    sfShowTransientError('Please fill all required fields');
+    sfShowTransientError(_collectErrMsg || 'Please fill all required fields');
     return;
   }
 
