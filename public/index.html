@@ -1424,6 +1424,7 @@ body.light-mode .cv-year-badge,.cv-year-meta{color:rgba(255,255,255,.6)}
 .et-item.et-past.et-clickable:hover .et-recap-hint{opacity:1}
 .et-cover{flex-shrink:0;width:36%;max-width:400px;min-width:200px;margin:-20px -20px -20px 0;overflow:hidden;min-height:100%}
 .et-cover img{width:100%;height:100%;object-fit:cover;display:block}
+.et-cover picture,.event-cover-col picture{display:block;width:100%;height:100%}
 .et-action-row{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
 @media(max-width:640px){
   .events-timeline{padding-left:26px}
@@ -6942,7 +6943,8 @@ KFS — KIIT Film Society"></textarea>
       <label>WhatsApp Group Link <span style="font-weight:400;color:var(--grey);font-size:12px">(shown on the success screen and as a button in the ticket email)</span></label>
       <input type="url" id="event-whatsapp-link" placeholder="https://chat.whatsapp.com/...">
     </div>
-    <div class="form-group"><label>Cover Image</label><input type="file" id="event-cover" accept="image/*" style="border:none;padding:0;background:transparent"></div>
+    <div class="form-group"><label>Cover Image — Desktop</label><input type="file" id="event-cover" accept="image/*" style="border:none;padding:0;background:transparent"><p style="font-size:12px;color:var(--grey);margin:6px 0 0;line-height:1.5">Shown on computers and tablets. Aspect ratio <strong style="color:var(--white)">3:2</strong> (landscape), e.g. 1500 × 1000 px.</p></div>
+    <div class="form-group"><label>Cover Image — Mobile <span style="font-weight:400;color:var(--grey);font-size:12px">(optional)</span></label><input type="file" id="event-cover-mobile" accept="image/*" style="border:none;padding:0;background:transparent"><p style="font-size:12px;color:var(--grey);margin:6px 0 0;line-height:1.5">Shown on phones and narrow screens (under 640px). Aspect ratio <strong style="color:var(--white)">16:9</strong> (landscape), e.g. 1600 × 900 px. Leave empty to use the desktop image on phones too.</p></div>
     <div class="form-group">
       <label>Status</label>
       <select id="event-upcoming" onchange="toggleEventPastFields()"><option value="true">Upcoming — date &amp; time confirmed</option><option value="soon">Coming Soon — date &amp; time not confirmed yet</option><option value="false">Past</option></select>
