@@ -7854,7 +7854,8 @@ async function loadRegAnalytics() {
     const responses = await apiFetch('/api/admin/events/' + ev.id + '/form/responses').catch(() => null);
     const count = Array.isArray(responses) ? responses.length : 0;
     // Check if form exists
-    const form = await apiFetch('/api/events/' + ev.id + '/form').catch(() => null);
+    // no-store: admin must see the saved open/closed state, not a browser-cached copy
+    const form = await fetch('/api/events/' + ev.id + '/form', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null);
     return { ...ev, count, hasForm: !!form, formOpen: form?.is_open };
   }));
 
@@ -8874,7 +8875,8 @@ async function openFormBuilder(eventId, eventTitle) {
 
   // Try to load existing form
   try {
-    const res = await fetch('/api/events/' + eventId + '/form');
+    // no-store: reopening the builder must show the latest saved open/closed state
+    const res = await fetch('/api/events/' + eventId + '/form', { cache: 'no-store' });
     if (res.ok) {
       const form = await res.json();
       document.getElementById('fb-form-title').value = form.title || '';
