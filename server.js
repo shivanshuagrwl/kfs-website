@@ -6313,7 +6313,7 @@ app.get("/api/events", async (req, res) => {
 app.post(
   "/api/admin/events",
   requireSection("events"),
-  upload.single("cover"),
+  upload.fields([{ name: "cover", maxCount: 1 }, { name: "cover_mobile", maxCount: 1 }]),
   async (req, res) => {
     const {
       title,
@@ -6327,7 +6327,8 @@ app.post(
       is_coming_soon,
       recap,
     } = req.body;
-    const coverUrl = await uploadImage(req.file, "events");
+    const coverUrl = await uploadImage(req.files?.cover?.[0], "events");
+    const coverMobileUrl = await uploadImage(req.files?.cover_mobile?.[0], "events");
     const isSoon = is_coming_soon === "true";
     const row = {
       title,
@@ -6338,6 +6339,7 @@ app.post(
       location_link: location_link || null,
       whatsapp_group_link: whatsapp_group_link || null,
       cover_image: coverUrl,
+      cover_image_mobile: coverMobileUrl,
       is_upcoming: is_upcoming === "true" || isSoon,
       is_coming_soon: isSoon,
       recap: recap || null,
@@ -6359,7 +6361,7 @@ app.post(
 app.put(
   "/api/admin/events/:id",
   requireSection("events"),
-  upload.single("cover"),
+  upload.fields([{ name: "cover", maxCount: 1 }, { name: "cover_mobile", maxCount: 1 }]),
   async (req, res) => {
     const {
       title,
@@ -6386,7 +6388,8 @@ app.put(
       is_coming_soon: isSoon,
       recap: recap || null,
     };
-    if (req.file) updates.cover_image = await uploadImage(req.file, "events");
+    if (req.files?.cover?.[0]) updates.cover_image = await uploadImage(req.files.cover[0], "events");
+    if (req.files?.cover_mobile?.[0]) updates.cover_image_mobile = await uploadImage(req.files.cover_mobile[0], "events");
     const runUpdate = () => supabase.from("events").update(updates).eq("id", req.params.id).select().single();
     let { data, error } = await runUpdate();
     if (eventSoonColumnMissing(error)) {
