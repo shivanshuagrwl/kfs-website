@@ -971,7 +971,7 @@ function renderTimelineNode(e) {
     <div class="et-dot"><\/div>
     <div class="et-card">
       <div class="et-card-body">
-        <div class="et-badges">${pill}${countdownPill}<span class="et-date">${soon ? 'Date &amp; time to be announced' : dateStr}<\/span><\/div>
+        <div class="et-badges">${pill}${countdownPill}<span class="et-date">${soon ? '' : dateStr}<\/span><\/div>
         <div class="et-title">${kfsCrawlLink('/events/'+kfsSlug(e.title, e.id), e.title||'')}<\/div>
         <div class="et-desc">${e.description||''}<\/div>
         <div class="et-meta-row">${e.location?`<span>📍 ${e.location}<\/span>`:''}${e.event_time?`<span>🕐 ${e.event_time}<\/span>`:''}<\/div>
@@ -1025,6 +1025,7 @@ function renderEventItem(e, full=false) {
   };
   // Countdown — count down to exact event time (IST)
   const soon = isComingSoon(e);
+  const hasLoc = !!(e.location || (!soon && e.event_time));
   let countdownHtml = '';
   if (e.is_upcoming && d && !soon) {
     let eventMs = d.getTime();
@@ -1056,10 +1057,10 @@ function renderEventItem(e, full=false) {
   const imgCol = e.cover_image
     ? `<div class="event-cover-col"><img src="${e.cover_image}" alt="${e.title}"><\/div>`
     : `<div class="event-cover-col" style="display:none"><\/div>`;
-  return `<div class="event-item${e.cover_image ? '' : ' event-item-no-img'}${soon ? ' event-soon' : ''}" data-event-id="${e.id}"${soon ? ` role="button" tabindex="0" aria-label="${(e.title||'').replace(/"/g,'&quot;')} — coming soon" onclick="openComingSoon('${e.id}',event)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openComingSoon('${e.id}',event)}"` : ''}>
+  return `<div class="event-item${e.cover_image ? '' : ' event-item-no-img'}${soon ? ' event-soon' : ''}${hasLoc ? '' : ' event-item-no-loc'}" data-event-id="${e.id}"${soon ? ` role="button" tabindex="0" aria-label="${(e.title||'').replace(/"/g,'&quot;')} — coming soon" onclick="openComingSoon('${e.id}',event)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openComingSoon('${e.id}',event)}"` : ''}>
     <div class="event-date-block${soon?' event-date-soon':''}">
       <span class="event-day">${soon ? 'SOON' : day}<\/span>
-      <span class="event-month">${soon ? 'Date TBA' : month}<\/span>
+      <span class="event-month">${soon ? '' : month}<\/span>
     <\/div>
     <div class="event-info">
       ${soon ? `<span class="tag soon">Coming Soon<\/span>` : `<span class="tag ${e.is_upcoming?'upcoming':''}">${e.is_upcoming?'Upcoming':'Past'}<\/span>`}
@@ -1074,7 +1075,7 @@ function renderEventItem(e, full=false) {
       ${(e.is_upcoming && !soon) ? `<button class="event-edit-reg-btn" title="Edit Registration" aria-label="Edit Registration" onclick="openEditRegModal('${e.id}','${(e.title||'').replace(/'/g,"\\'")}')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="M15 5l4 4"/><\/svg><\/button>` : ''}
       ${soon ? '' : shareHtml}
     <\/div>
-    <div class="event-location">${e.location||''}<br><span class="event-time-display">${fmtTime(e.event_time||'')}<\/span><\/div>
+    ${hasLoc ? `<div class="event-location">${e.location||''}<br><span class="event-time-display">${soon ? '' : fmtTime(e.event_time||'')}<\/span><\/div>` : ''}
   <\/div>`;
 }
 
@@ -20010,7 +20011,7 @@ function eventStatusTag(e) {
   return `<span class="tag ${e.is_upcoming ? 'upcoming' : ''}">${e.is_upcoming ? 'Upcoming' : 'Past'}</span>`;
 }
 
-let _csReady = false, _csTimer = null, _csReturnFocus = null;
+let _csReady = false, _csReturnFocus = null;
 function _csInit() {
   if (_csReady) return;
   const ov = document.getElementById('cs-overlay');
@@ -20026,28 +20027,15 @@ function _csInit() {
       items[(i + (ev.shiftKey ? -1 : 1) + items.length) % items.length].focus();
     }
   });
-  ov.addEventListener('click', (ev) => {          // click outside the copy closes
-    if (ev.target === ov || ev.target.classList.contains('cs-stage')) closeComingSoon();
-  });
+  ov.addEventListener('click', (ev) => { if (ev.target === ov) closeComingSoon(); });
 }
-function openComingSoon(id, evt) {
+function openComingSoon(id) {
   const e = (window._eventRegistry || {})[id];
   const ov = document.getElementById('cs-overlay');
   if (!e || !ov) return;
   _csInit();
-  clearTimeout(_csTimer);
-  // The iris opens from wherever the visitor tapped
-  let x = innerWidth / 2, y = innerHeight / 2;
-  if (evt && (evt.clientX || evt.clientY)) { x = evt.clientX; y = evt.clientY; }
-  else if (evt && evt.currentTarget && evt.currentTarget.getBoundingClientRect) {
-    const r = evt.currentTarget.getBoundingClientRect(); x = r.left + r.width / 2; y = r.top + r.height / 2;
-  }
-  ov.style.setProperty('--cx', (x / innerWidth * 100).toFixed(1) + '%');
-  ov.style.setProperty('--cy', (y / innerHeight * 100).toFixed(1) + '%');
   document.getElementById('cs-title').textContent = e.title || '';
   _csReturnFocus = document.activeElement;
-  ov.classList.remove('cs-on', 'cs-off');
-  void ov.offsetWidth;                            // restart the animations on every open
   ov.classList.add('cs-on');
   ov.setAttribute('aria-hidden', 'false');
   document.body.style.overflow = 'hidden';
@@ -20055,14 +20043,9 @@ function openComingSoon(id, evt) {
 }
 function closeComingSoon() {
   const ov = document.getElementById('cs-overlay');
-  if (!ov || !ov.classList.contains('cs-on') || ov.classList.contains('cs-off')) return;
-  ov.classList.add('cs-off');
-  const reduced = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
-  clearTimeout(_csTimer);
-  _csTimer = setTimeout(() => {
-    ov.classList.remove('cs-on', 'cs-off');
-    ov.setAttribute('aria-hidden', 'true');
-    document.body.style.overflow = '';
-    if (_csReturnFocus && _csReturnFocus.focus) _csReturnFocus.focus({ preventScroll: true });
-  }, reduced ? 0 : 430);
+  if (!ov || !ov.classList.contains('cs-on')) return;
+  ov.classList.remove('cs-on');
+  ov.setAttribute('aria-hidden', 'true');
+  document.body.style.overflow = '';
+  if (_csReturnFocus && _csReturnFocus.focus) _csReturnFocus.focus({ preventScroll: true });
 }
