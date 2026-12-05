@@ -6289,6 +6289,14 @@ app.delete(
 );
 
 // ── EVENTS ────────────────────────────────────────────────────────────────────
+// "Coming Soon" = upcoming event whose date/time isn't confirmed yet.
+// Needs migrations/2026_12_events_coming_soon.sql (is_coming_soon column + nullable event_date).
+const EVENT_SOON_HINT =
+  "Coming Soon needs a one-time database update. Run migrations/2026_12_events_coming_soon.sql in Supabase, then save again.";
+const eventSoonColumnMissing = (err) =>
+  !!err && (err.code === "42703" || err.code === "PGRST204" || /is_coming_soon/i.test(String(err.message || "")));
+const eventSoonDateRequired = (err, isSoon) => isSoon && !!err && err.code === "23502";
+
 app.get("/api/events", async (req, res) => {
   cacheFor(res, 60);
   const data = await memCache("events:list", 120, async () => {
@@ -6316,27 +6324,31 @@ app.post(
       location_link,
       whatsapp_group_link,
       is_upcoming,
+      is_coming_soon,
       recap,
     } = req.body;
     const coverUrl = await uploadImage(req.file, "events");
-    const { data, error } = await supabase
-      .from("events")
-      .insert([
-        {
-          title,
-          description,
-          event_date,
-          event_time,
-          location,
-          location_link: location_link || null,
-          whatsapp_group_link: whatsapp_group_link || null,
-          cover_image: coverUrl,
-          is_upcoming: is_upcoming === "true",
-          recap: recap || null,
-        },
-      ])
-      .select()
-      .single();
+    const isSoon = is_coming_soon === "true";
+    const row = {
+      title,
+      description,
+      event_date: event_date || null,
+      event_time: event_time || null,
+      location,
+      location_link: location_link || null,
+      whatsapp_group_link: whatsapp_group_link || null,
+      cover_image: coverUrl,
+      is_upcoming: is_upcoming === "true" || isSoon,
+      is_coming_soon: isSoon,
+      recap: recap || null,
+    };
+    let { data, error } = await supabase.from("events").insert([row]).select().single();
+    if (eventSoonColumnMissing(error)) {
+      if (isSoon) return res.status(409).json({ error: EVENT_SOON_HINT });
+      delete row.is_coming_soon; // column not migrated yet: keep normal events working
+      ({ data, error } = await supabase.from("events").insert([row]).select().single());
+    }
+    if (eventSoonDateRequired(error, isSoon)) return res.status(409).json({ error: EVENT_SOON_HINT });
     if (error) return res.status(500).json({ error: "Internal server error" });
     memInvalidate("events:list");
     logActivity(req.admin.id, req.admin.name, "create", "event", title).catch(e => console.error("[activity]", e.message));
@@ -6358,26 +6370,31 @@ app.put(
       location_link,
       whatsapp_group_link,
       is_upcoming,
+      is_coming_soon,
       recap,
     } = req.body;
+    const isSoon = is_coming_soon === "true";
     const updates = {
       title,
       description,
-      event_date,
-      event_time,
+      event_date: event_date || null,
+      event_time: event_time || null,
       location,
       location_link: location_link || null,
       whatsapp_group_link: whatsapp_group_link || null,
-      is_upcoming: is_upcoming === "true",
+      is_upcoming: is_upcoming === "true" || isSoon,
+      is_coming_soon: isSoon,
       recap: recap || null,
     };
     if (req.file) updates.cover_image = await uploadImage(req.file, "events");
-    const { data, error } = await supabase
-      .from("events")
-      .update(updates)
-      .eq("id", req.params.id)
-      .select()
-      .single();
+    const runUpdate = () => supabase.from("events").update(updates).eq("id", req.params.id).select().single();
+    let { data, error } = await runUpdate();
+    if (eventSoonColumnMissing(error)) {
+      if (isSoon) return res.status(409).json({ error: EVENT_SOON_HINT });
+      delete updates.is_coming_soon;
+      ({ data, error } = await runUpdate());
+    }
+    if (eventSoonDateRequired(error, isSoon)) return res.status(409).json({ error: EVENT_SOON_HINT });
     if (error) return res.status(500).json({ error: "Internal server error" });
     memInvalidate("events:list");
     logActivity(req.admin.id, req.admin.name, "update", "event", title).catch(e => console.error("[activity]", e.message));
