@@ -742,7 +742,11 @@ async function loadHomeData() {
 
   // ── Events ────────────────────────────────────────────────────────────────
   const homeEvents = document.getElementById('home-events');
-  const upcoming = (events||[]).filter(e=>e.is_upcoming).slice(0,3);
+  const _upAll = (events||[]).filter(e=>e.is_upcoming);
+  const _soonAll = _upAll.filter(isComingSoon), _sureAll = _upAll.filter(e=>!isComingSoon(e));
+  // up to 3 slots; a Coming Soon teaser always gets at least one so it is never pushed out
+  const _soonPick = _soonAll.slice(0, _soonAll.length ? Math.max(1, 3 - _sureAll.length) : 0);
+  const upcoming = [..._sureAll.slice(0, 3 - _soonPick.length), ..._soonPick];
   if (upcoming.length) {
     homeEvents.innerHTML = upcoming.map(e=>renderEventItem(e,true)).join('');
   } else {
@@ -869,16 +873,19 @@ function renderTimeline() {
     wrap.innerHTML = `<div class="empty-state"><p>No events yet.<\/p><\/div>`;
     return;
   }
-  const upcoming = combined.filter(e=>e.is_upcoming)
+  const upcoming = combined.filter(e=>e.is_upcoming && !isComingSoon(e))
     .sort((a,b)=> new Date(a.event_date) - new Date(b.event_date));
+  const soonList = combined.filter(isComingSoon);
   const past = combined.filter(e=>!e.is_upcoming)
     .sort((a,b)=> new Date(b.event_date) - new Date(a.event_date));
-  const ordered = [...upcoming, ...past];
+  const ordered = [...upcoming, ...soonList, ...past];
 
   let html = '';
   let lastYear = null;
+  let soonDividerDone = false;
   ordered.forEach(e => {
-    const y = e.event_date ? new Date(e.event_date+'T00:00:00+05:30').getFullYear() : null;
+    if (isComingSoon(e) && !soonDividerDone) { html += `<div class="et-year-divider">Coming Soon<\/div>`; soonDividerDone = true; }
+    const y = (e.event_date && !isComingSoon(e)) ? new Date(e.event_date+'T00:00:00+05:30').getFullYear() : null;
     if (y && y !== lastYear) {
       html += `<div class="et-year-divider">${y}<\/div>`;
       lastYear = y;
@@ -921,14 +928,17 @@ function renderTimelineNode(e) {
 
   const d = e.event_date ? new Date(e.event_date + 'T00:00:00+05:30') : null;
   const dateStr = d ? d.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}) : '';
+  const soon = isComingSoon(e);
   const clickable = !e.is_upcoming;
 
-  const pill = e.is_upcoming
+  const pill = soon
+    ? `<span class="et-pill et-pill-soon">Coming Soon<\/span>`
+    : e.is_upcoming
     ? `<span class="et-pill et-pill-upcoming">Upcoming<\/span>`
     : `<span class="et-pill et-pill-past">Past<\/span>`;
 
   let countdownPill = '';
-  if (e.is_upcoming && d) {
+  if (e.is_upcoming && d && !soon) {
     const diff = d.getTime() - Date.now();
     if (diff > 0) {
       const days = Math.floor(diff/(1000*60*60*24));
@@ -940,7 +950,9 @@ function renderTimelineNode(e) {
     ? `<div class="et-cover"><img src="${e.cover_image}" alt="${(e.title||'').replace(/"/g,'&quot;')}" loading="lazy"><\/div>`
     : '';
 
-  const actionRow = e.is_upcoming
+  const actionRow = soon
+    ? `<div class="et-action-row"><button class="event-soon-btn" onclick="event.stopPropagation();openComingSoon('${e.id}',event)">Get ready →<\/button><\/div>`
+    : e.is_upcoming
     ? `<div class="et-action-row">
         <button class="event-register-btn" onclick="event.stopPropagation();openEventFormById('${e.id}')">Register →<\/button>
         <button class="event-edit-reg-btn" title="Edit Registration" onclick="event.stopPropagation();openEditRegModal('${e.id}','${(e.title||'').replace(/'/g,"\\'")}')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="M15 5l4 4"/><\/svg><\/button>
@@ -954,12 +966,12 @@ function renderTimelineNode(e) {
     ? `<div class="et-recap-hint">${e.recap ? 'Read recap & see photos' : 'View memories'} →<\/div>`
     : '';
 
-  return `<div class="et-item ${e.is_upcoming?'et-upcoming':'et-past'}${clickable?' et-clickable':''}" data-event-id="${e.id}"
-      ${clickable ? `onclick="openEventDetail('${e.id}')"` : ''}>
+  return `<div class="et-item ${e.is_upcoming?'et-upcoming':'et-past'}${clickable?' et-clickable':''}${soon?' et-soon':''}" data-event-id="${e.id}"
+      ${clickable ? `onclick="openEventDetail('${e.id}')"` : ''}${soon ? ` role="button" tabindex="0" aria-label="${(e.title||'').replace(/"/g,'&quot;')} — coming soon" onclick="openComingSoon('${e.id}',event)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openComingSoon('${e.id}',event)}"` : ''}>
     <div class="et-dot"><\/div>
     <div class="et-card">
       <div class="et-card-body">
-        <div class="et-badges">${pill}${countdownPill}<span class="et-date">${dateStr}<\/span><\/div>
+        <div class="et-badges">${pill}${countdownPill}<span class="et-date">${soon ? 'Date &amp; time to be announced' : dateStr}<\/span><\/div>
         <div class="et-title">${kfsCrawlLink('/events/'+kfsSlug(e.title, e.id), e.title||'')}<\/div>
         <div class="et-desc">${e.description||''}<\/div>
         <div class="et-meta-row">${e.location?`<span>📍 ${e.location}<\/span>`:''}${e.event_time?`<span>🕐 ${e.event_time}<\/span>`:''}<\/div>
@@ -1012,8 +1024,9 @@ function renderEventItem(e, full=false) {
     return h + ':' + mn + ' ' + ap;
   };
   // Countdown — count down to exact event time (IST)
+  const soon = isComingSoon(e);
   let countdownHtml = '';
-  if (e.is_upcoming && d) {
+  if (e.is_upcoming && d && !soon) {
     let eventMs = d.getTime();
     if (e.event_time) {
       const tm = e.event_time.trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?(\s*[AP]M)?$/i);
@@ -1043,22 +1056,23 @@ function renderEventItem(e, full=false) {
   const imgCol = e.cover_image
     ? `<div class="event-cover-col"><img src="${e.cover_image}" alt="${e.title}"><\/div>`
     : `<div class="event-cover-col" style="display:none"><\/div>`;
-  return `<div class="event-item${e.cover_image ? '' : ' event-item-no-img'}" data-event-id="${e.id}">
-    <div class="event-date-block">
-      <span class="event-day">${day}<\/span>
-      <span class="event-month">${month}<\/span>
+  return `<div class="event-item${e.cover_image ? '' : ' event-item-no-img'}${soon ? ' event-soon' : ''}" data-event-id="${e.id}"${soon ? ` role="button" tabindex="0" aria-label="${(e.title||'').replace(/"/g,'&quot;')} — coming soon" onclick="openComingSoon('${e.id}',event)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openComingSoon('${e.id}',event)}"` : ''}>
+    <div class="event-date-block${soon?' event-date-soon':''}">
+      <span class="event-day">${soon ? 'SOON' : day}<\/span>
+      <span class="event-month">${soon ? 'Date TBA' : month}<\/span>
     <\/div>
     <div class="event-info">
-      <span class="tag ${e.is_upcoming?'upcoming':''}">${e.is_upcoming?'Upcoming':'Past'}<\/span>
+      ${soon ? `<span class="tag soon">Coming Soon<\/span>` : `<span class="tag ${e.is_upcoming?'upcoming':''}">${e.is_upcoming?'Upcoming':'Past'}<\/span>`}
       <h3>${e.title}<\/h3>
       <p>${e.description||''}<\/p>
       ${countdownHtml}
     <\/div>
     ${imgCol}
     <div class="event-action-row">
-      ${e.is_upcoming ? `<button class="event-register-btn" onclick="openEventFormById('${e.id}')">Register →<\/button>` : ''}
-      ${e.is_upcoming ? `<button class="event-edit-reg-btn" title="Edit Registration" aria-label="Edit Registration" onclick="openEditRegModal('${e.id}','${(e.title||'').replace(/'/g,"\\'")}')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="M15 5l4 4"/><\/svg><\/button>` : ''}
-      ${shareHtml}
+      ${soon ? `<button class="event-soon-btn" onclick="event.stopPropagation();openComingSoon('${e.id}',event)">Get ready →<\/button>` : ''}
+      ${(e.is_upcoming && !soon) ? `<button class="event-register-btn" onclick="openEventFormById('${e.id}')">Register →<\/button>` : ''}
+      ${(e.is_upcoming && !soon) ? `<button class="event-edit-reg-btn" title="Edit Registration" aria-label="Edit Registration" onclick="openEditRegModal('${e.id}','${(e.title||'').replace(/'/g,"\\'")}')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="M15 5l4 4"/><\/svg><\/button>` : ''}
+      ${soon ? '' : shareHtml}
     <\/div>
     <div class="event-location">${e.location||''}<br><span class="event-time-display">${fmtTime(e.event_time||'')}<\/span><\/div>
   <\/div>`;
@@ -4045,7 +4059,7 @@ function openEventModal(ev=null) {
   if (waCheckEl) waCheckEl.checked = !!(ev && ev.whatsapp_group_link);
   if (waLinkEl) waLinkEl.value = ev?.whatsapp_group_link || '';
   toggleEventWhatsappField();
-  document.getElementById('event-upcoming').value = ev?.is_upcoming ? 'true':'false';
+  document.getElementById('event-upcoming').value = isComingSoon(ev) ? 'soon' : (ev?.is_upcoming ? 'true':'false');
   document.getElementById('event-cover').value='';
   document.getElementById('event-recap').value = ev?.recap || '';
   window._eventModalCurrent = ev; // so togglePastFields knows the id even after dropdown changes
@@ -4060,6 +4074,8 @@ function toggleEventWhatsappField() {
 // Runs on modal open AND every time the Status dropdown changes.
 function toggleEventPastFields() {
   const isPast = document.getElementById('event-upcoming').value === 'false';
+  const soonHint = document.getElementById('event-soon-hint');
+  if (soonHint) soonHint.style.display = document.getElementById('event-upcoming').value === 'soon' ? 'block' : 'none';
   const ev = window._eventModalCurrent;
   const recapWrap = document.getElementById('event-recap-wrap');
   if (recapWrap) recapWrap.style.display = isPast ? 'block' : 'none';
@@ -4101,7 +4117,9 @@ async function saveEvent() {
   const waChecked = document.getElementById('event-show-whatsapp')?.checked;
   const waLinkInput = document.getElementById('event-whatsapp-link');
   fd.append('whatsapp_group_link', (waChecked && waLinkInput) ? waLinkInput.value.trim() : '');
-  fd.append('is_upcoming', document.getElementById('event-upcoming').value);
+  const _st = document.getElementById('event-upcoming').value;   // 'true' | 'soon' | 'false'
+  fd.append('is_upcoming', _st === 'false' ? 'false' : 'true');
+  fd.append('is_coming_soon', _st === 'soon' ? 'true' : 'false');
   fd.append('recap', document.getElementById('event-recap').value);
   const cover = document.getElementById('event-cover').files[0];
   if (cover) fd.append('cover', cover);
@@ -4120,7 +4138,7 @@ async function saveEvent() {
     const newRow = `<tr data-id="${saved.id}">
       <td style="font-weight:500">${saved.title}</td>
       <td style="color:var(--grey)">${saved.event_date||'—'}</td>
-      <td><span class="tag ${saved.is_upcoming?'upcoming':''}">${saved.is_upcoming?'Upcoming':'Past'}</span></td>
+      <td>${eventStatusTag(saved)}</td>
       <td style="color:var(--grey)">${saved.location||'—'}</td>
       <td></td>
       <td><div class="action-btns">
@@ -9989,6 +10007,7 @@ let _rfPaymentInfo = null; // razorpay order/payment/signature, once paid — ca
 function openEventFormById(eventId) {
   const e = (window._eventRegistry || {})[eventId];
   if (!e) return;
+  if (isComingSoon(e)) { openComingSoon(eventId); return; }  // registration isn't open yet
   openEventForm(e.id, e.title, e.event_date || '', e.event_time || '', e.location || '', e.location_link || '', e.whatsapp_group_link || '');
 }
 function shareEventById(eventId) {
@@ -16158,7 +16177,7 @@ async function loadEventsWithRegs() {
     return `<tr data-id="${e.id}">
       <td style="font-weight:500">${e.title}</td>
       <td style="color:var(--grey)">${e.event_date || '—'}</td>
-      <td><span class="tag ${e.is_upcoming ? 'upcoming' : ''}">${e.is_upcoming ? 'Upcoming' : 'Past'}</span></td>
+      <td>${eventStatusTag(e)}</td>
       <td style="color:var(--grey)">${e.location || '—'}</td>
       <td>${regBadge}</td>
       <td><div class="action-btns">
@@ -19980,3 +19999,70 @@ document.addEventListener('click', async (e) => {
   await apiFetch(`/api/admin/kfs-holds/${encodeURIComponent(b.dataset.o)}/${act}`, 'POST', {});
   loadKfsHolds();
 });
+
+
+// ══ COMING SOON EVENTS ═══════════════════════════════════════════════════
+// An event marked "Coming Soon" is upcoming but has no confirmed date/time:
+// no countdown, no Register, and clicking it opens the cinematic teaser.
+function isComingSoon(e) { return !!(e && e.is_upcoming && e.is_coming_soon); }
+function eventStatusTag(e) {
+  if (isComingSoon(e)) return '<span class="tag soon">Coming Soon</span>';
+  return `<span class="tag ${e.is_upcoming ? 'upcoming' : ''}">${e.is_upcoming ? 'Upcoming' : 'Past'}</span>`;
+}
+
+let _csReady = false, _csTimer = null, _csReturnFocus = null;
+function _csInit() {
+  if (_csReady) return;
+  const ov = document.getElementById('cs-overlay');
+  if (!ov) return;
+  _csReady = true;
+  document.addEventListener('keydown', (ev) => {
+    if (!ov.classList.contains('cs-on')) return;
+    if (ev.key === 'Escape') { closeComingSoon(); return; }
+    if (ev.key === 'Tab') {                       // keep focus inside the dialog
+      const items = [document.getElementById('cs-close'), document.getElementById('cs-cta')];
+      const i = items.indexOf(document.activeElement);
+      ev.preventDefault();
+      items[(i + (ev.shiftKey ? -1 : 1) + items.length) % items.length].focus();
+    }
+  });
+  ov.addEventListener('click', (ev) => {          // click outside the copy closes
+    if (ev.target === ov || ev.target.classList.contains('cs-stage')) closeComingSoon();
+  });
+}
+function openComingSoon(id, evt) {
+  const e = (window._eventRegistry || {})[id];
+  const ov = document.getElementById('cs-overlay');
+  if (!e || !ov) return;
+  _csInit();
+  clearTimeout(_csTimer);
+  // The iris opens from wherever the visitor tapped
+  let x = innerWidth / 2, y = innerHeight / 2;
+  if (evt && (evt.clientX || evt.clientY)) { x = evt.clientX; y = evt.clientY; }
+  else if (evt && evt.currentTarget && evt.currentTarget.getBoundingClientRect) {
+    const r = evt.currentTarget.getBoundingClientRect(); x = r.left + r.width / 2; y = r.top + r.height / 2;
+  }
+  ov.style.setProperty('--cx', (x / innerWidth * 100).toFixed(1) + '%');
+  ov.style.setProperty('--cy', (y / innerHeight * 100).toFixed(1) + '%');
+  document.getElementById('cs-title').textContent = e.title || '';
+  _csReturnFocus = document.activeElement;
+  ov.classList.remove('cs-on', 'cs-off');
+  void ov.offsetWidth;                            // restart the animations on every open
+  ov.classList.add('cs-on');
+  ov.setAttribute('aria-hidden', 'false');
+  document.body.style.overflow = 'hidden';
+  document.getElementById('cs-cta').focus({ preventScroll: true });
+}
+function closeComingSoon() {
+  const ov = document.getElementById('cs-overlay');
+  if (!ov || !ov.classList.contains('cs-on') || ov.classList.contains('cs-off')) return;
+  ov.classList.add('cs-off');
+  const reduced = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  clearTimeout(_csTimer);
+  _csTimer = setTimeout(() => {
+    ov.classList.remove('cs-on', 'cs-off');
+    ov.setAttribute('aria-hidden', 'true');
+    document.body.style.overflow = '';
+    if (_csReturnFocus && _csReturnFocus.focus) _csReturnFocus.focus({ preventScroll: true });
+  }, reduced ? 0 : 430);
+}
