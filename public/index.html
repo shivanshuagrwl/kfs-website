@@ -478,6 +478,14 @@ body.light-mode .fb-b-badge{background:rgba(9,105,218,.1);color:#0969da}
 .fb-b-caption{flex:1 1 220px;min-width:0;padding:8px 12px;font:inherit;font-size:13px;color:var(--white);border-radius:10px;outline:none;border:1px solid var(--border);background:transparent;transition:border-color .15s}
 .fb-b-caption::placeholder{color:var(--grey)}
 .fb-b-caption:focus{border-color:var(--grey)}
+.fb-b-fields--text{flex-direction:column;flex-wrap:nowrap}
+.fb-b-fields--text .fb-b-caption{flex:none;width:100%;box-sizing:border-box}
+.fb-b-fields--text .fb-b-text-head{font-weight:600;font-size:14px}
+.fb-b-fields--text .fb-b-text-body{display:block;resize:vertical;min-height:120px;line-height:1.6;background:transparent;color:var(--white);color-scheme:dark;font-family:inherit}
+body.light-mode .fb-b-fields--text .fb-b-text-body{color-scheme:light}
+.reg-textblock{margin:22px 0;max-width:100%;min-width:0;overflow-wrap:anywhere;word-break:normal}
+.reg-textblock-head{margin:0 0 10px;font-size:clamp(1.15rem,2.4vw,1.5rem);font-weight:700;line-height:1.25;letter-spacing:-.01em;color:var(--white)}
+.reg-textblock-body{white-space:pre-line;font-size:.95rem;line-height:1.7;color:var(--grey);max-width:65ch}
 .fb-b-fields select{padding:7px 10px;font:inherit;font-size:12px;font-weight:600;color:var(--white);cursor:pointer;border-radius:10px;outline:none;border:1px solid var(--border);background-color:var(--card)}
 
 
