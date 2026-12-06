@@ -8580,9 +8580,9 @@ function fbRenderTextBlockCard(q, sIdx, qIdx, esc) {
       <span class="fb-b-note">Display only — no answer collected</span>
       <button class="fb-q-delete" onclick="syncFBState();removeFBQuestion(${sIdx},${qIdx})" title="Remove">✕</button>
     </div>
-    <div class="fb-b-fields">
-      <input class="fb-b-caption" placeholder="Heading (optional)" maxlength="200" value="${esc(q.label)}" oninput="fbBlockSet('${id}','label',this.value)">
-      <textarea class="fb-b-caption" placeholder="Text shown to respondents…" maxlength="2000" rows="4" style="resize:vertical;min-height:72px;font:inherit" oninput="fbBlockSet('${id}','caption',this.value)">${esc(q.caption)}</textarea>
+    <div class="fb-b-fields fb-b-fields--text">
+      <input class="fb-b-caption fb-b-text-head" placeholder="Heading (optional)" maxlength="200" value="${esc(q.label)}" oninput="fbBlockSet('${id}','label',this.value)">
+      <textarea class="fb-b-caption fb-b-text-body" placeholder="Body text shown to respondents…" maxlength="2000" rows="6" oninput="fbBlockSet('${id}','caption',this.value)">${esc(q.caption)}</textarea>
     </div>
   </div>`;
 }
@@ -9200,7 +9200,14 @@ function syncFBState() {
       if (typeEl) q.type = typeEl.value;
       if (reqEl) q.required = reqEl.checked;
       if (fbIsBlock(q)) {
-        const capEl = qCard.querySelector('.fb-b-caption');
+        // Text blocks have TWO .fb-b-caption fields (heading + body); a bare
+        // querySelector('.fb-b-caption') returned the heading input and overwrote
+        // the body with the heading text. Target each field explicitly.
+        const capEl = q.type === 'text_block'
+          ? qCard.querySelector('.fb-b-text-body')
+          : qCard.querySelector('.fb-b-caption');
+        const headEl = q.type === 'text_block' ? qCard.querySelector('.fb-b-text-head') : null;
+        if (headEl) q.label = headEl.value;
         const hEl = qCard.querySelector('.fb-b-height');
         const wEl = qCard.querySelector('.fb-b-width');
         const aEl = qCard.querySelector('.fb-b-align');
@@ -10500,9 +10507,9 @@ function buildFormBlock(q) {
   if (q.type === 'text_block') {
     const head = (q.label || '').toString().trim();
     if (!head && !cap) return '';
-    return `<div class="reg-textblock" data-bid="${bid}" style="margin:18px 0">
-      ${head ? `<h3 class="reg-textblock-head" style="margin:0 0 8px;font-size:1.05em;font-weight:600">${kfsEscAttr(head)}</h3>` : ''}
-      ${cap ? `<div class="reg-textblock-body" style="white-space:pre-wrap;line-height:1.6;opacity:.9">${kfsEscAttr(cap)}</div>` : ''}
+    return `<div class="reg-textblock" data-bid="${bid}">
+      ${head ? `<h3 class="reg-textblock-head">${kfsEscAttr(head)}</h3>` : ''}
+      ${cap ? `<div class="reg-textblock-body">${kfsEscAttr(cap)}</div>` : ''}
     </div>`;
   }
   if (q.type === 'media_image') {
