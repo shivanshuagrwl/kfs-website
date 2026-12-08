@@ -5565,6 +5565,16 @@ body.light-mode .cs-cta{background:#111;border-color:#111;color:#fff}
             <button data-action="rotatePaymentKey" class="btn btn-secondary" style="border-radius:10px;font-size:12px">Generate new key</button>
           </div>
         </div>
+        <div id="pg-confirm-box" style="margin:6px 0 4px">
+          <p class="settings-section-title" style="font-size:14px;margin-top:22px">Payment confirmation (KFS Pay)</p>
+          <p class="settings-section-desc">Site default for all KFS Pay payments. Any form can override this in its form builder.</p>
+          <select id="pg-confirm-mode" style="border-radius:10px;padding:10px 12px;background:rgba(255,255,255,.06);border:1px solid var(--border);color:var(--white);font:inherit;font-size:13px;max-width:100%">
+            <option value="both">Both: auto-confirm first (90s), then UTR + admin check</option>
+            <option value="auto">Auto only: bank-SMS confirm, no UTR box, expires after 90s</option>
+            <option value="manual">Manual only: exact amount (no paise steps), buyer enters UTR, admin confirms</option>
+          </select>
+          <p class="settings-section-desc" style="margin-top:8px">Press <strong>Save Gateway</strong> to apply.</p>
+        </div>
         <div id="pg-merchant" hidden>
           <p class="settings-section-title" style="font-size:14px;margin-top:26px">Receiving account (KFS Pay)</p>
           <p class="settings-section-desc">The UPI ID that receives the money and the name buyers see in their UPI app. Stored on the KFS Pay server and editable any time. New payments use the new account immediately.</p>
@@ -7598,6 +7608,16 @@ KFS — KIIT Film Society"></textarea>
         <select id="fb-target-email-select" onchange="syncFBTargetEmail(this.value)" style="background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:8px 10px;color:rgba(245,245,245,.85);font:inherit;font-size:13px;outline:none;cursor:pointer">
         </select>
         <div style="font-size:11px;color:rgba(245,245,245,.35);margin-top:2px">This form asks for more than one email — pick which one gets the confirmation.</div>
+      </div>
+      <div class="fb-meta" id="fb-pay-mode-row" style="display:none">
+        <div class="fb-meta-label">KFS Pay payment confirmation</div>
+        <select id="fb-pay-mode-select" onchange="syncFBPayMode(this.value)" style="background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:8px 10px;color:rgba(245,245,245,.85);font:inherit;font-size:13px;outline:none;cursor:pointer">
+          <option value="">Use site default</option>
+          <option value="both">Both: auto first (90s), then UTR + admin check</option>
+          <option value="auto">Auto only: no UTR box, expires after 90s</option>
+          <option value="manual">Manual only: exact amount, UTR + admin confirm</option>
+        </select>
+        <div style="font-size:11px;color:rgba(245,245,245,.35);margin-top:2px">Applies only when KFS Pay is the active gateway. Manual only keeps every payer at the exact amount (no ₹0.01 steps).</div>
       </div>
       <div class="fb-meta" id="fb-whatsapp-row" style="display:none">
         <div class="fb-meta-label">WhatsApp group link (optional)</div>
