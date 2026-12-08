@@ -8439,6 +8439,7 @@ let _fbMode = 'event';
 let _fbFormId = null;   // standalone_forms.id — only set in standalone mode
 let _fbSlug = null;     // shareable slug — only set in standalone mode
 let _fbTargetEmailQId = null; // chosen "send confirmation to" question id
+let _fbPayConfirmMode = ''; // KFS Pay confirmation override for this form: '' = site default | auto | manual | both
 
 const FB_SUBMIT_END = '__submit__';
 
@@ -8667,7 +8668,7 @@ function clientParseFormSchema(rawQuestions) {
     }
   } catch (e) { parsed = []; }
   if (parsed && !Array.isArray(parsed) && Array.isArray(parsed.sections)) {
-    return { version: 2, sections: parsed.sections, targetEmailQuestionId: parsed.target_email_question_id || null };
+    return { version: 2, sections: parsed.sections, targetEmailQuestionId: parsed.target_email_question_id || null, paymentConfirmMode: parsed.payment_confirm_mode || '' };
   }
   const flat = Array.isArray(parsed) ? parsed : [];
   return {
@@ -8690,6 +8691,19 @@ function fbCollectEmailQuestions() {
 }
 
 function syncFBTargetEmail(val) { _fbTargetEmailQId = val || null; }
+function syncFBPayMode(val) { _fbPayConfirmMode = ['auto', 'manual', 'both'].includes(val) ? val : ''; }
+
+// Shown only when at least one section of the form is paid.
+function renderFBPayModePicker() {
+  const row = document.getElementById('fb-pay-mode-row');
+  const sel = document.getElementById('fb-pay-mode-select');
+  if (!row || !sel) return;
+  const anyPaid = _fbSections.some(s => s.is_paid);
+  row.style.display = anyPaid ? 'flex' : 'none';
+  row.style.flexDirection = 'column';
+  row.style.gap = '6px';
+  sel.value = _fbPayConfirmMode;
+}
 
 // ── Drag & drop reordering (sections + questions) ───────────────────────────
 let _fbDragSection = null;          // index of section being dragged, or null
@@ -8796,6 +8810,7 @@ const FB_DRAG_HANDLE_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill
 // Renders/hides the "send confirmation to" picker based on how many email
 // questions currently exist in the form.
 function renderFBTargetEmailPicker() {
+  renderFBPayModePicker();
   const row = document.getElementById('fb-target-email-row');
   const sel = document.getElementById('fb-target-email-select');
   if (!row || !sel) return;
@@ -8867,6 +8882,7 @@ async function openFormBuilder(eventId, eventTitle) {
   _fbFormId = null;
   _fbSlug = null;
   _fbTargetEmailQId = null;
+  _fbPayConfirmMode = '';
   _fbSections = [];
   document.getElementById('fb-event-label').textContent = eventTitle;
   document.getElementById('fb-title').textContent = 'Registration Form';
@@ -8899,8 +8915,9 @@ async function openFormBuilder(eventId, eventTitle) {
       document.getElementById('fb-issues-ticket').checked = form.issues_ticket !== false;
       document.getElementById('fb-ticket-label').textContent = form.issues_ticket !== false ? 'Issues QR Ticket' : 'Responses Only (No Ticket)';
 
-      const { sections, targetEmailQuestionId } = clientParseFormSchema(form.questions);
+      const { sections, targetEmailQuestionId, paymentConfirmMode } = clientParseFormSchema(form.questions);
       _fbTargetEmailQId = targetEmailQuestionId || null;
+      _fbPayConfirmMode = paymentConfirmMode || '';
       // amount_paise -> amount_rupees for editing; every section/question
       // gets the new fields so an older saved form upgrades cleanly the
       // first time it's opened in this builder.
@@ -8953,6 +8970,7 @@ async function openStandaloneFormBuilder(form) {
   _fbFormId = form.id;
   _fbSlug = form.slug;
   _fbTargetEmailQId = null;
+  _fbPayConfirmMode = '';
   _fbEventTitle = form.title || 'Untitled Form';
   document.getElementById('fb-event-label').textContent = 'Standalone Form';
   document.getElementById('fb-title').textContent = form.title || 'Untitled Form';
@@ -8975,8 +8993,9 @@ async function openStandaloneFormBuilder(form) {
   document.getElementById('fb-response-count').textContent = '0 responses';
   document.getElementById('fb-sections').innerHTML = '';
 
-  const { sections, targetEmailQuestionId } = clientParseFormSchema(form.questions);
+  const { sections, targetEmailQuestionId, paymentConfirmMode } = clientParseFormSchema(form.questions);
   _fbTargetEmailQId = targetEmailQuestionId || null;
+  _fbPayConfirmMode = paymentConfirmMode || '';
   _fbSections = sections.map(s => ({
     id: s.id || ('sec_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6)),
     title: s.title || '',
@@ -9401,7 +9420,7 @@ async function saveFormBuilder() {
     amount_paise: s.is_paid ? Math.round(Number(s.amount_rupees || 0) * 100) : null,
   }));
 
-  const payload = { title, description: desc, sections: cleanedSections, is_open, target_email_question_id: _fbTargetEmailQId || null };
+  const payload = { title, description: desc, sections: cleanedSections, is_open, target_email_question_id: _fbTargetEmailQId || null, payment_confirm_mode: cleanedSections.some(s => s.is_paid) ? _fbPayConfirmMode : '' };
   const url = _fbMode === 'standalone'
     ? '/api/admin/forms/' + _fbFormId
     : '/api/admin/events/' + _fbEventId + '/form';
@@ -15654,6 +15673,7 @@ async function loadPaymentGatewayAdmin() {
   rz.disabled = !d.razorpay_ready;
   document.getElementById('pg-rzp-status').textContent = d.razorpay_ready ? (d.razorpay_test ? 'Keys found · test mode' : 'Keys found · live') : 'Keys missing on server';
   document.getElementById('pg-kfs-status').textContent = on ? 'Ready · key ' + d.kfspay.key_hint : 'Not activated yet';
+  const cm = document.getElementById('pg-confirm-mode'); if (cm) cm.value = (d.kfspay && d.kfspay.confirm_mode) || 'both';
   document.getElementById('pg-setup').hidden = on;
   document.getElementById('pg-active').hidden = !on;
   sec.querySelectorAll('input[name="pg-gateway"]').forEach(r => { r.onchange = _pgSync; });
@@ -15721,7 +15741,8 @@ async function savePaymentGateway() {
   if (!gateway) { _pgMsg('Pick a gateway first.', false); return; }
   if (btn) btn.disabled = true;
   _pgMsg('Saving…');
-  const d = await apiFetch('/api/admin/payment-gateway', 'POST', { gateway });
+  const cmEl = document.getElementById('pg-confirm-mode');
+  const d = await apiFetch('/api/admin/payment-gateway', 'POST', cmEl ? { gateway, kfs_confirm_mode: cmEl.value } : { gateway });
   if (btn) btn.disabled = false;
   if (d && d.success) { _pgMsg('Saved. New payments now use ' + (gateway === 'kfspay' ? 'KFS Pay' : 'Razorpay') + '.', true); loadPaymentGatewayAdmin(); }
   else _pgMsg((d && d.error) || 'Could not save.', false);
