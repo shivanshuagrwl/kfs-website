@@ -36,8 +36,10 @@ const okUrl=(u,https)=>{try{const x=new URL(u);return https&&!DEV?x.protocol==='
 const privHost=h=>/^(localhost|.*\.local|.*\.internal)$/i.test(h)||/^\[?(::1?|f[cd][0-9a-f]{2}:|fe80:)/i.test(h)||/^(0|10|127|169\.254|172\.(1[6-9]|2\d|3[01])|192\.168|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\./.test(h);
 const okHook=u=>{if(!okUrl(u,true))return false;if(DEV)return true;try{return !privHost(new URL(u).hostname)}catch{return false}};
 const fh=new Map();const fLimited=ip=>{const k=ip+Math.floor(Date.now()/6e5),n=(fh.get(k)||0)+1;fh.set(k,n);if(fh.size>5e3)fh.clear();return n>6};
-function mk(m,amt,order_id,note,meta,test,ret){const used=new Set(Object.values(db.payments).filter(x=>x.mid===m.id&&!!x.test===!!test&&['created','submitted'].includes(view(x).status)).map(x=>x.pay_amount||x.amount));let k=0;while(!test&&used.has(Math.round((amt+k/100)*100)/100)&&k<99)k++;if(k>=99)return null;
- const id=rid(8);return db.payments[id]={id,mid:m.id,test:!!test,amount:amt,pay_amount:Math.round((amt+k/100)*100)/100,order_id,note,return_url:ret||'',meta,status:'created',exp:Date.now()+18e5,ui_exp:Date.now()+9e4,created:Date.now()}}
+// mode: 'both' (auto SMS match + UTR fallback, default) | 'auto' (SMS match only, 90s) | 'manual' (UTR + admin confirm, exact amount, no paise bump)
+const MODES=['auto','manual','both'];
+function mk(m,amt,order_id,note,meta,test,ret,mode){mode=MODES.includes(mode)?mode:'both';const manual=mode==='manual';const used=new Set(Object.values(db.payments).filter(x=>x.mid===m.id&&!!x.test===!!test&&['created','submitted'].includes(view(x).status)).map(x=>x.pay_amount||x.amount));let k=0;while(!test&&!manual&&used.has(Math.round((amt+k/100)*100)/100)&&k<99)k++;if(k>=99)return null;
+ const now=Date.now(),id=rid(8);return db.payments[id]={id,mid:m.id,test:!!test,mode,amount:amt,pay_amount:Math.round((amt+k/100)*100)/100,order_id,note,return_url:ret||'',meta,status:'created',exp:now+(mode==='auto'?1e5:18e5),ui_exp:now+(manual?18e5:9e4),created:now}}
 const view=p=>{if(p.status==='created'&&Date.now()>p.exp)p.status='expired';return p};
 async function fire(p,m,i=0){if(!m.webhook)return;const ts=String(Date.now()),b=JSON.stringify({event:p.status==='paid'?'payment.paid':'payment.failed',livemode:!p.test,answers:p.meta,payment_id:p.id,order_id:p.order_id,amount:p.amount,currency:'INR',utr:p.utr,paid_at:p.paid_at});
  const sig=crypto.createHmac('sha256',m.secret).update(ts+'.'+b).digest('hex');
@@ -50,7 +52,7 @@ async function mail(p,m){const k=process.env.BREVO_KEY,from=process.env.MAIL_FRO
  try{await fetch(process.env.MAIL_URL||'https://api.brevo.com/v3/smtp/email',{method:'POST',headers:{'api-key':k,'Content-Type':'application/json'},signal:AbortSignal.timeout(8000),
   body:JSON.stringify({sender:{name:m.name,email:from},to:[{email:to}],subject:(p.test?'[TEST] ':'')+'Payment receipt - '+m.name,htmlContent:'<h2>Payment received ✓</h2><table cellpadding="6">'+rows.map(x=>`<tr><td><b>${e(x[0])}</b></td><td>${e(x[1])}</td></tr>`).join('')+'</table><p>Thank you!</p>'})})}catch{}}
 const mine=(p,m)=>p&&p.mid===m.id;
-const pub=(p,full)=>({mode:p.test?'test':'live',meta:full?p.meta:undefined,id:p.id,merchant:db.merchants[p.mid].name,amount:p.amount,pay_amount:p.pay_amount||p.amount,note:p.note,order_id:p.order_id,status:p.status,utr:p.utr,exp:p.exp,ui_exp:p.ui_exp,paid_at:p.paid_at,
+const pub=(p,full)=>({mode:p.test?'test':'live',confirm_mode:p.mode||'both',meta:full?p.meta:undefined,id:p.id,merchant:db.merchants[p.mid].name,amount:p.amount,pay_amount:p.pay_amount||p.amount,note:p.note,order_id:p.order_id,status:p.status,utr:p.utr,exp:p.exp,ui_exp:p.ui_exp,paid_at:p.paid_at,
  upi_link:`upi://pay?pa=${encodeURIComponent(db.merchants[p.mid].upi)}&pn=${encodeURIComponent(db.merchants[p.mid].name)}&am=${(p.pay_amount||p.amount).toFixed(2)}&cu=INR&tn=${encodeURIComponent(p.note||p.order_id||'Payment')}&tr=${p.id}`,
  return_url:p.status==='paid'?p.return_url:undefined});
 const handler=async(req,res)=>{
@@ -81,7 +83,7 @@ const handler=async(req,res)=>{
    else if(u==='failure@kfspay'){p.status='rejected';await save();fire(p,db.merchants[p.mid])}
    else return fail(res,400,'Use success@kfspay or failure@kfspay');
    return send(res,200,pub(p))}
-  if(r[2]==='/utr'&&req.method==='POST'){if(p.test)return fail(res,400,'Test mode: use a test UPI ID');const b=await body(req),utr=String(b.utr||'').trim();
+  if(r[2]==='/utr'&&req.method==='POST'){if(p.test)return fail(res,400,'Test mode: use a test UPI ID');if(p.mode==='auto')return fail(res,403,'Manual confirmation is turned off for this payment. Please start again.');const b=await body(req),utr=String(b.utr||'').trim();
    if(!['created','rejected'].includes(p.status))return fail(res,409,'This payment is '+p.status);
    if(!/^\d{12}$/.test(utr))return fail(res,400,'Enter the 12-digit UPI transaction ID from your UPI app');
    if(Object.values(db.payments).some(x=>x.utr===utr&&['submitted','paid'].includes(x.status)))return fail(res,409,'That UTR was already used');
@@ -98,7 +100,7 @@ const handler=async(req,res)=>{
  if(req.method==='POST'&&P==='/api/payments'){const b=await body(req),amt=Math.round(Number(b.amount)*100)/100;
   if(!(amt>=1&&amt<=100000))return fail(res,400,'Amount must be ₹1 to ₹1,00,000');
   if(b.return_url&&!okUrl(b.return_url))return fail(res,400,'Bad return_url');
-  const p0=mk(m,amt,String(b.order_id||'').slice(0,40),String(b.note||'').slice(0,50),undefined,!!req._t,b.return_url||'');if(!p0)return fail(res,429,'Too many open payments at this amount');const id=p0.id;await save();
+  const p0=mk(m,amt,String(b.order_id||'').slice(0,40),String(b.note||'').slice(0,50),undefined,!!req._t,b.return_url||'',b.confirm_mode);if(!p0)return fail(res,429,'Too many open payments at this amount');const id=p0.id;await save();
   return send(res,201,{...pub(db.payments[id]),pay_url:`${PUB}/pay/${id}`})}
  if(req.method==='POST'&&P==='/api/test-key'){if(req._t)return fail(res,400,'Use your live key');const k='upk_test_'+rid(24);m.testKeyHash=sha(k);await save();return send(res,200,{test_api_key:k})}
  if(P==='/api/settings'){if(req.method==='POST'){const b=await body(req);
@@ -118,7 +120,8 @@ const handler=async(req,res)=>{
   const clean=t.replace(/(?:avl|avail\w*|total|closing)?\s*bal(?:ance)?[^0-9]{0,15}(?:rs\.?|inr|₹)?\s?[\d,]+(?:\.\d+)?/gi,'');
   const amts=[...clean.matchAll(/(?:rs\.?|inr|₹)\s?([\d,]+(?:\.\d{1,2})?)/gi)].map(x=>Math.round(parseFloat(x[1].replace(/,/g,''))*100)/100);
   const utr=(t.match(/\b\d{12}\b/)||[])[0];
-  const open=Object.values(db.payments).filter(x=>x.mid===m.id&&!x.test&&['created','submitted'].includes(view(x).status)&&Date.now()-x.created<=9e4&&amts.includes(x.pay_amount||x.amount));
+  const man=Object.values(db.payments).filter(x=>x.mid===m.id&&!x.test&&x.mode==='manual'&&['created','submitted'].includes(view(x).status)).map(x=>x.pay_amount||x.amount);
+  const open=Object.values(db.payments).filter(x=>x.mid===m.id&&!x.test&&x.mode!=='manual'&&['created','submitted'].includes(view(x).status)&&Date.now()-x.created<=(x.mode==='auto'?1e5:9e4)&&amts.includes(x.pay_amount||x.amount)&&!man.includes(x.pay_amount||x.amount));
   const p=(utr&&open.find(x=>x.utr===utr))||open[0];
   if(p&&utr&&Object.values(db.payments).some(x=>x.id!==p.id&&x.utr===utr&&x.status==='paid'))return send(res,200,{matched:null,reason:'duplicate utr'});
   if(p){if(utr)p.utr=utr;await markPaid(p);return send(res,200,{matched:p.id})}return send(res,200,{matched:null})}
