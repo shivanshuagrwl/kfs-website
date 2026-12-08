@@ -8840,6 +8840,8 @@ function parseFormSchema(rawQuestions) {
       // (e.g. a KIIT mail + a personal mail). Falls back to the tiered
       // auto-detection in pickTargetEmail() when not set.
       targetEmailQuestionId: parsed.target_email_question_id || null,
+      // Per-form KFS Pay confirmation override ('' = use the site default)
+      paymentConfirmMode: normKfsMode(parsed.payment_confirm_mode),
     };
   }
   // Legacy flat array — wrap as a single implicit section so the branching
@@ -8859,6 +8861,7 @@ function parseFormSchema(rawQuestions) {
       },
     ],
     targetEmailQuestionId: null,
+    paymentConfirmMode: "",
   };
 }
 
@@ -9245,7 +9248,7 @@ app.post(
     if (!form.is_open)
       return res.status(403).json({ error: "Registrations are currently closed" });
 
-    const { sections } = parseFormSchema(form.questions);
+    const { sections, paymentConfirmMode } = parseFormSchema(form.questions);
 
     let answers = {};
     try {
@@ -9267,7 +9270,7 @@ app.post(
       // which surfaced to users as "Could not initiate payment. Please try again."
       // Keep it short — same safe pattern as the donation flow's receipt ID.
       if (useKfs) {
-        return res.json(await kfsCreateOrderResponse(pcfg, requiredAmountPaise, "evt", req.params.id, "Event registration"));
+        return res.json(await kfsCreateOrderResponse(pcfg, requiredAmountPaise, "evt", req.params.id, "Event registration", paymentConfirmMode));
       }
       const receiptId = `kfs_evt_${Date.now()}`;
       const order = await createRazorpayOrder(requiredAmountPaise, receiptId);
@@ -9289,7 +9292,7 @@ app.post(
   "/api/admin/events/:id/form",
   requireSection("events"),
   async (req, res) => {
-    const { title, description, sections, questions, is_open, issues_ticket, target_email_question_id } = req.body;
+    const { title, description, sections, questions, is_open, issues_ticket, target_email_question_id, payment_confirm_mode } = req.body;
 
     // Preferred path: sections-based schema (branching + per-section payment).
     // `questions` (flat array) is still accepted for any older client code,
@@ -9315,7 +9318,7 @@ app.post(
           });
         targetEmailQId = target_email_question_id;
       }
-      storedQuestionsJson = JSON.stringify({ version: 2, sections, target_email_question_id: targetEmailQId });
+      storedQuestionsJson = JSON.stringify({ version: 2, sections, target_email_question_id: targetEmailQId, payment_confirm_mode: normKfsMode(payment_confirm_mode) });
     } else if (Array.isArray(questions)) {
       for (const q of questions) {
         if (!q.id || !q.type)
@@ -10405,7 +10408,7 @@ app.get("/api/admin/forms/:id", requireSection("forms"), async (req, res) => {
 
 // ADMIN: Update a standalone form's schema/settings
 app.post("/api/admin/forms/:id", requireSection("forms"), async (req, res) => {
-  const { title, description, sections, is_open, target_email_question_id, whatsapp_group_link } = req.body;
+  const { title, description, sections, is_open, target_email_question_id, whatsapp_group_link, payment_confirm_mode } = req.body;
   if (!Array.isArray(sections)) return res.status(400).json({ error: "sections array is required" });
   const err = validateSectionsPayload(sections);
   if (err) return res.status(400).json({ error: err });
@@ -10418,7 +10421,7 @@ app.post("/api/admin/forms/:id", requireSection("forms"), async (req, res) => {
     targetEmailQId = target_email_question_id;
   }
 
-  const storedQuestionsJson = JSON.stringify({ version: 2, sections, target_email_question_id: targetEmailQId });
+  const storedQuestionsJson = JSON.stringify({ version: 2, sections, target_email_question_id: targetEmailQId, payment_confirm_mode: normKfsMode(payment_confirm_mode) });
   const { data, error } = await supabase
     .from("standalone_forms")
     .update({
@@ -10509,7 +10512,7 @@ app.post("/api/forms/:slug/create-order", standaloneFormPaymentLimit, csrfProtec
   if (formErr || !form) return res.status(404).json({ error: "Form not found" });
   if (!form.is_open) return res.status(403).json({ error: "This form is currently closed" });
 
-  const { sections } = parseFormSchema(form.questions);
+  const { sections, paymentConfirmMode } = parseFormSchema(form.questions);
   let answers = {};
   try {
     const raw = req.body.answers;
@@ -10523,7 +10526,7 @@ app.post("/api/forms/:slug/create-order", standaloneFormPaymentLimit, csrfProtec
   }
   try {
     if (useKfs) {
-      return res.json(await kfsCreateOrderResponse(pcfg, requiredAmountPaise, "sf", form.id, "Form submission"));
+      return res.json(await kfsCreateOrderResponse(pcfg, requiredAmountPaise, "sf", form.id, "Form submission", paymentConfirmMode));
     }
     const receiptId = `kfs_sf_${Date.now()}`;
     const order = await createRazorpayOrder(requiredAmountPaise, receiptId);
@@ -13609,6 +13612,12 @@ async function createRazorpayOrder(amountPaise, receiptId) {
 // Orders are recorded in the existing razorpay_* columns as kfs_<id> so no DB
 // migration is needed and existing receipts / sheets / analytics keep working.
 
+// Payment-confirmation mode for KFS Pay: 'both' (auto + manual UTR), 'auto' (SMS auto-confirm only),
+// 'manual' (exact amount, buyer enters UTR, admin confirms). Site default lives in settings.kfspay_confirm_mode;
+// a form can override it with payment_confirm_mode in its schema JSON ('' = use site default).
+const KFS_MODES = ["auto", "manual", "both"];
+function normKfsMode(v) { return KFS_MODES.includes(v) ? v : ""; }
+
 const KFS_ORDER_RE = /^kfs_[a-f0-9]{16}$/;
 const KFS_ID_RE = /^[a-f0-9]{16}$/;
 const isKfsOrderId = (v) => typeof v === "string" && KFS_ORDER_RE.test(v);
@@ -13649,7 +13658,7 @@ async function getPaymentConfig() {
     const { data } = await supabase
       .from("settings")
       .select("key,value")
-      .in("key", ["payment_gateway", "kfspay_base_url", "kfspay_api_key"]);
+      .in("key", ["payment_gateway", "kfspay_base_url", "kfspay_api_key", "kfspay_confirm_mode"]);
     const s = {};
     (data || []).forEach((r) => { s[r.key] = r.value; });
     return {
@@ -13659,6 +13668,7 @@ async function getPaymentConfig() {
         base_url: (s.kfspay_base_url || "").replace(/\/+$/, ""),
         api_key: kfsOpen(s.kfspay_api_key),
         ready: !!(s.kfspay_base_url && kfsOpen(s.kfspay_api_key)),
+        confirm_mode: normKfsMode(s.kfspay_confirm_mode) || "both",
       },
     };
   });
@@ -13695,12 +13705,14 @@ async function kfsRequest(cfg, method, path, body, auth = true) {
 
 // scope: evt | sf | don — ref: short id of the form/event. Both are baked into the
 // KFS Pay order_id so a payment made for one thing can't be replayed on another.
-async function kfsCreateOrderResponse(cfg, amountPaise, scope, ref, note) {
+async function kfsCreateOrderResponse(cfg, amountPaise, scope, ref, note, modeOverride) {
+  const confirmMode = normKfsMode(modeOverride) || cfg.kfspay.confirm_mode || "both";
   const receipt = `${scope}_${kfsRef(ref)}_${Date.now().toString(36)}`.slice(0, 40);
   const j = await kfsRequest(cfg, "POST", "/api/payments", {
     amount: amountPaise / 100,
     order_id: receipt,
     note: String(note || "KFS").slice(0, 50),
+    confirm_mode: confirmMode,
   });
   if (!KFS_ID_RE.test(String(j.id || ""))) throw new Error("KFS Pay returned an unexpected response");
   return {
@@ -13711,6 +13723,7 @@ async function kfsCreateOrderResponse(cfg, amountPaise, scope, ref, note) {
     upi_link: j.upi_link,
     exp: j.exp,
     ui_exp: j.ui_exp,
+    confirm_mode: normKfsMode(j.confirm_mode) || "both",
     merchant: j.merchant,
   };
 }
@@ -14043,7 +14056,7 @@ app.post("/api/kfspay/:id/utr", kfsPollLimit, csrfProtect, async (req, res) => {
 app.get("/api/admin/payment-gateway", masterMiddleware, async (req, res) => {
   try {
     const { data } = await supabase.from("settings").select("key,value")
-      .in("key", ["payment_gateway", "kfspay_base_url", "kfspay_api_key"]);
+      .in("key", ["payment_gateway", "kfspay_base_url", "kfspay_api_key", "kfspay_confirm_mode"]);
     const s = {};
     (data || []).forEach((r) => { s[r.key] = r.value; });
     res.json({
@@ -14055,6 +14068,7 @@ app.get("/api/admin/payment-gateway", masterMiddleware, async (req, res) => {
         base_url: s.kfspay_base_url || "",
         key_set: !!kfsOpen(s.kfspay_api_key),
         key_hint: kfsOpen(s.kfspay_api_key) ? "upk_••••" + kfsOpen(s.kfspay_api_key).slice(-4) : "",
+        confirm_mode: normKfsMode(s.kfspay_confirm_mode) || "both",
       },
     });
   } catch {
@@ -14089,13 +14103,17 @@ app.post("/api/admin/payment-gateway", masterMiddleware, async (req, res) => {
       return res.status(400).json({ error: "Razorpay keys aren’t set on the server, so it can’t be selected." });
 
     const rows = [{ key: "payment_gateway", value: gateway }];
+    const confirmMode = normKfsMode(b.kfs_confirm_mode);
+    if (b.kfs_confirm_mode !== undefined && !confirmMode)
+      return res.status(400).json({ error: "Pick Auto, Manual or Both for payment confirmation." });
+    if (confirmMode) rows.push({ key: "kfspay_confirm_mode", value: confirmMode });
     if (baseUrl) rows.push({ key: "kfspay_base_url", value: baseUrl });
     if (apiKey) rows.push({ key: "kfspay_api_key", value: kfsSeal(apiKey) });
     const { error } = await supabase.from("settings").upsert(rows, { onConflict: "key" });
     if (error) return res.status(500).json({ error: "Internal server error" });
 
     memInvalidate("payment_gateway_cfg", "settings");
-    logActivity(req.admin.id, req.admin.name, "update", "settings", `Payment gateway → ${gateway}`)
+    logActivity(req.admin.id, req.admin.name, "update", "settings", `Payment gateway → ${gateway}${confirmMode ? " (confirmation: " + confirmMode + ")" : ""}`)
       .catch((e) => console.error("[activity]", e.message));
     res.json({ success: true, gateway });
   } catch (e) {
