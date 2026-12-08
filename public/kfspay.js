@@ -125,6 +125,8 @@
     var order = cfg.order;
     var id = String(order.order_id || '').replace(/^kfs_/, '');
     var payPaise = order.pay_amount_paise || order.amount_paise;
+    // 'both' = auto-confirm for 90s, then UTR box · 'auto' = auto-confirm only (expires) · 'manual' = pay exact amount, enter UTR, admin confirms
+    var mode = order.confirm_mode === 'auto' || order.confirm_mode === 'manual' ? order.confirm_mode : 'both';
     var prevFocus = document.activeElement;
     var finished = false, timers = [], pollT = null, tickT = null;
 
@@ -140,7 +142,9 @@
     var title = el('h2', 'kp-title'); title.id = 'kp-title'; title.textContent = cfg.title || 'Payment';
     var amount = el('div', 'kp-amount', '<small>₹</small>'); amount.appendChild(document.createTextNode(rupees(payPaise)));
     var hint = el('p', 'kp-hint');
-    hint.innerHTML = 'Pay <b></b> exactly — the paise match this payment to your order.';
+    hint.innerHTML = mode === 'manual'
+      ? 'Pay <b></b>, then enter the UPI transaction ID below. Your entry is confirmed after our team verifies the payment.'
+      : 'Pay <b></b> exactly — the paise match this payment to your order.';
     hint.querySelector('b').textContent = '₹' + rupees(payPaise);
     var qrWrap = el('div', 'kp-qrwrap'), qrBox = el('div', 'kp-qr'); qrBox.setAttribute('role', 'img'); qrBox.setAttribute('aria-label', 'UPI QR code for ₹' + rupees(payPaise));
     qrWrap.appendChild(qrBox);
@@ -152,7 +156,8 @@
     var app = el('a', 'kp-btn' + (isMobile && upi ? ' kp-solid' : '')); app.textContent = 'Pay in UPI app'; if (upi) app.href = upi;
     var status = el('div', 'kp-status'); status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
     var dot = el('span', 'kp-dot'), stText = el('span'), timer = el('span', 'kp-t');
-    stText.textContent = 'Waiting for payment…';
+    var WAIT_TXT = mode === 'manual' ? 'Pay, then enter your UPI transaction ID below' : 'Waiting for payment…';
+    stText.textContent = WAIT_TXT;
     status.append(dot, stText, timer);
     var more = el('details', 'kp-more');
     more.innerHTML = '<summary>Paid but not updating?</summary><form novalidate><input inputmode="numeric" maxlength="12" autocomplete="off" placeholder="UPI transaction ID (12 digits)" aria-label="UPI transaction ID"><button type="submit">Submit</button></form><div class="kp-err" role="alert"></div>';
@@ -169,17 +174,32 @@
     retryBtn.style.flex = '1'; cancelBtn.style.flex = '1';
     cancelBtn.style.cssText += ';background:transparent;color:var(--white,#f5f5f5);border:1px solid rgba(255,255,255,.22)';
     actRow.append(retryBtn, cancelBtn);
-    pay.append(eyebrow, title, amount, hint, qrWrap, app, status, endNote, more, actRow);
+    if (mode === 'manual') { more.open = true; more.querySelector('summary').textContent = 'Enter UPI transaction ID after paying'; }
+    pay.append(eyebrow, title, amount, hint, qrWrap, app, status);
+    if (mode === 'both') pay.append(endNote);
+    if (mode !== 'auto') pay.append(more);   // auto-only: no UTR box at all
+    if (mode === 'both') pay.append(actRow);
     // 90-second auto-confirm window. The server sends ui_exp; fall back to 90s from now if it is missing.
     var uiEnd = order.ui_exp || (Date.now() + 90000);
     // Time is up: open the UTR box and offer Cancel. Polling continues, so a bank SMS can still confirm the payment.
-    timers.push(setTimeout(function () {
+    if (mode === 'both') timers.push(setTimeout(function () {
       if (finished || !open) return;
       status.hidden = true;
       endNote.hidden = false;
       more.open = true;
       actRow.hidden = false; actRow.style.display = 'flex';
     }, Math.max(0, uiEnd - Date.now())));
+    // Auto-only: at 90s say so; after a 10s grace for the bank SMS, check once more, then expire (buyer starts again for a fresh QR).
+    if (mode === 'auto') {
+      timers.push(setTimeout(function () { if (!finished && open) stText.textContent = 'Confirming payment…'; }, Math.max(0, uiEnd - Date.now())));
+      timers.push(setTimeout(function () {
+        if (finished || !open) return;
+        fetch('/api/kfspay/status/' + encodeURIComponent(id), { cache: 'no-store', credentials: 'include' })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .catch(function () { return null; })
+          .then(function (j) { if (finished) return; if (j && j.status === 'paid') paid(); else expired(); });
+      }, Math.max(0, (order.exp || (uiEnd + 10000)) - Date.now())));
+    }
     retryBtn.addEventListener('click', function () { close('retry'); });
     cancelBtn.addEventListener('click', function () { close('cancel'); });
     sheet.appendChild(pay);
@@ -217,7 +237,7 @@
     function expired() {
       if (finished) return; cleanup();
       fail.querySelector('h3').textContent = 'This payment window expired';
-      fail.querySelector('p').textContent = 'No money was taken. Close this and start again to get a fresh QR. If you already paid, contact the organisers with your UPI reference.';
+      fail.querySelector('p').textContent = mode === 'auto' ? 'We did not receive the payment in time. Close this and try again to get a fresh QR. If money was deducted, contact the organisers with your UPI reference.' : 'Close this and start again to get a fresh QR. If you already paid, contact the organisers with your UPI reference.';
       fail.querySelector('button').textContent = 'Try again';
       swap(fail); fail.querySelector('button').focus();
     }
@@ -231,7 +251,7 @@
       if (s === 'expired') return expired();
       if (s === 'submitted') { stText.textContent = 'Reference received — waiting for confirmation'; more.hidden = true; }
       else if (s === 'rejected') { stText.textContent = 'Couldn’t match that reference — check it and retry'; more.hidden = false; more.open = true; utrBtn.disabled = false; }
-      else { stText.textContent = 'Waiting for payment…'; }
+      else { stText.textContent = WAIT_TXT; }
     }
     function poll() {
       if (finished) return;
@@ -283,7 +303,7 @@
       if (left <= 0) { timer.textContent = ''; clearInterval(tickT); return; }
       timer.textContent = mmss(left);
     }
-    tick(); tickT = setInterval(tick, 1000);
+    if (mode !== 'manual') { tick(); tickT = setInterval(tick, 1000); } else timer.textContent = '';
     pollT = setTimeout(poll, 1200);
   }
 
