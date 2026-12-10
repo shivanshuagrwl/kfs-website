@@ -3109,6 +3109,20 @@ CSS += `
 .ks-hint{margin:0 0 12px;color:var(--mut);font-size:12.5px}
 .ks-sp2{padding:10px}.ks-sp2 .ks-swg{max-width:190px}.ks-swf{display:flex;gap:6px;margin-top:8px}.ks-swf .ks-btn{position:relative;height:28px;font-size:12px}
 .ks-dots{display:grid;grid-template-columns:repeat(5,24px);gap:8px;padding:4px}
+.ks-grip{cursor:grab;color:var(--mut);opacity:0;font-style:normal;font-size:13px;line-height:1;margin-left:-5px;flex:none;transition:opacity .15s;user-select:none}
+.ks-hc:hover .ks-grip,.ks-hc.on .ks-grip{opacity:.85}.ks-grip:active{cursor:grabbing}.ks-hc.drag{opacity:.4}
+.ks-dropln{position:absolute;top:0;bottom:0;width:3px;background:var(--acc);z-index:20;pointer-events:none;border-radius:2px}
+.ks-md.wide{width:min(780px,100%)}
+.ks-hf{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 6px}
+.ks-hf select{height:32px;border-radius:9px;border:1px solid var(--ln);background:var(--bg);color:var(--ink);font:inherit;font-size:12.5px;padding:0 8px;max-width:48%}
+.ks-hday{font-size:11px;font-weight:700;color:var(--mut);text-transform:uppercase;letter-spacing:.05em;margin:16px 0 2px}
+.ks-hl{display:flex;gap:10px;padding:8px 0;border-top:1px solid var(--ln2);font-size:12.5px}
+.ks-hl .t{width:58px;flex:none;color:var(--mut);font-size:11.5px;font-variant-numeric:tabular-nums;padding-top:1px}
+.ks-hl .w{flex:1;min-width:0;line-height:1.45}.ks-hl .who{font-weight:650}
+.ks-hl .df{color:var(--mut);margin-top:2px;overflow-wrap:anywhere}.ks-hl .df s{opacity:.75}.ks-hl .df b{color:var(--ink);font-weight:600}
+.ks-rl{font-size:10.5px;font-weight:650;padding:1px 7px;border-radius:99px;background:var(--acc-s);color:var(--acc);margin:0 6px 0 6px}
+.ks-lkr{align-items:flex-start;padding:11px 12px;border:1px solid var(--ln);border-radius:12px;margin:0 0 14px}
+.ks-lkr input{margin-top:3px}
 `;
 
 var RH = 32, HH = 36, GUT = 56, ADDW = 48;
@@ -3319,14 +3333,14 @@ function mount(host, opts) {
     var av = pe.map(function (p) { return '<b title="' + esc(p) + '" style="background:oklch(.78 .12 ' + hue(p) + ')">' + esc(initials(p)) + '</b>'; }).join('') + (more ? '<b class="more" title="' + (S.n) + ' viewing">+' + more + '</b>' : '');
     var ae = D.activeElement, keep = ae && ae.matches && ae.matches('.ks-search input') ? [ae.selectionStart, ae.selectionEnd] : null;
     top.innerHTML =
-      '<div class="ks-brand"><div class="ks-mark">KFS</div><div style="min-width:0"><div class="ks-ttl">' + esc(d.title) + '</div><div class="ks-sub">' + (ce ? 'Editing' + (S.name ? ' as ' + esc(S.name) : '') : 'View only') + ' · ' + d.rows.length + ' rows</div></div></div>' +
+      '<div class="ks-brand"><div class="ks-mark">KFS</div><div style="min-width:0"><div class="ks-ttl">' + esc(d.title) + '</div><div class="ks-sub">' + (ce ? 'Editing' + (S.name ? ' as ' + esc(S.name) : '') + (d.form_locked ? ' \u00b7 form responses locked' : '') : 'View only') + ' · ' + d.rows.length + ' rows</div></div></div>' +
       chip() + '<div class="ks-sp"></div>' +
       '<label class="ks-search">' + ic('magnifying-glass', 15) + '<input type="search" placeholder="Search sheet" value="' + esc(S.q) + '" aria-label="Search sheet"></label>' +
       '<div class="ks-av" aria-label="People here">' + av + '</div>' +
       '<div class="ks-grp">' +
       (ce ? '<button class="ks-btn ic" data-a="undo" title="Undo (Ctrl+Z)" aria-label="Undo"' + (S.undo.length ? '' : ' disabled') + '>' + ic('arrow-counter-clockwise') + '</button><button class="ks-btn ic" data-a="redo" title="Redo (Ctrl+Y)" aria-label="Redo"' + (S.redo.length ? '' : ' disabled') + '>' + ic('arrow-clockwise') + '</button>' : '') +
       (d.allow_download ? '<button class="ks-btn" data-a="export" title="Download Excel">' + ic('file-xls') + '<span class="tx">Excel</span></button>' : '') +
-      (admin ? '<button class="ks-btn" data-a="access">' + ic('users') + '<span class="tx">Access</span></button>' + (opts.onShare ? '<button class="ks-btn" data-a="share">' + ic('link') + '<span class="tx">Share link</span></button>' : '') : (!ce && d.editing_ready ? '<button class="ks-btn pri" data-a="login">' + ic('lock-key-open') + '<span class="tx">Unlock editing</span></button>' : (ce ? '<button class="ks-btn" data-a="logout" title="Back to view only">' + ic('sign-out') + '<span class="tx">Lock</span></button>' : ''))) +
+      (admin ? '<button class="ks-btn" data-a="access">' + ic('users') + '<span class="tx">Access</span></button>' + (d.is_master ? '<button class="ks-btn" data-a="history" title="Who changed what">' + ic('clock') + '<span class="tx">History</span></button>' : '') + (opts.onShare ? '<button class="ks-btn" data-a="share">' + ic('link') + '<span class="tx">Share link</span></button>' : '') : (!ce && d.editing_ready ? '<button class="ks-btn pri" data-a="login">' + ic('lock-key-open') + '<span class="tx">Unlock editing</span></button>' : (ce ? '<button class="ks-btn" data-a="logout" title="Back to view only">' + ic('sign-out') + '<span class="tx">Lock</span></button>' : ''))) +
       (opts.light === undefined ? '<button class="ks-btn ic" data-a="theme" aria-label="Toggle theme">' + ic(root.getAttribute('data-theme') === 'light' ? 'moon' : 'sun') + '</button>' : '') + '</div>';
     var si = top.querySelector('input'); si.oninput = function () { S.q = si.value; rebuildView(); setSel(null); renderAll(); };
     if (keep) { si.focus(); try { si.setSelectionRange(keep[0], keep[1]); } catch (x) {} }
@@ -3335,7 +3349,7 @@ function mount(host, opts) {
   }
   top.addEventListener('click', function (e) {
     var b = e.target.closest('[data-a]'); if (!b) return; var a = b.getAttribute('data-a');
-    if (a === 'undo') undo(); else if (a === 'redo') redo(); else if (a === 'export') exportXlsx(); else if (a === 'access') accessModal();
+    if (a === 'undo') undo(); else if (a === 'redo') redo(); else if (a === 'export') exportXlsx(); else if (a === 'access') accessModal(); else if (a === 'history') historyModal();
     else if (a === 'share') opts.onShare(); else if (a === 'login') loginModal(); else if (a === 'logout') { S.creds.name = S.creds.password = null; newSession().then(function () { armSession(); connect(); refresh(true); toast('Back to view only'); }); }
     else if (a === 'theme') { var t = root.getAttribute('data-theme') === 'light' ? 'dark' : 'light'; root.setAttribute('data-theme', t); try { localStorage.setItem('ks-theme', t); } catch (x) {} renderTop(); }
   });
@@ -3353,9 +3367,9 @@ function mount(host, opts) {
     el.style.cssText = 'top:' + vi * RH + 'px;height:' + RH + 'px;width:' + S.totalW + 'px';
     var html = '<div class="ks-g" style="width:' + GUT + 'px;height:' + RH + 'px">' + row.n + '</div>';
     for (var i = 0; i < cs.length; i++) {
-      var c = cs[i], v = row.v[c.id] || '', k = row.key + '|' + c.id, f = effFmt(c, row), kd = kindOf(c, f), cl = 'ks-c' + (c.ro || !canEdit() ? ' ro' : '') + (kd === 'number' ? ' num' : '') + (kd === 'checkbox' ? ' ctr' : '') + (f.al ? ' al-' + f.al : '');
+      var c = cs[i], v = row.v[c.id] || '', k = row.key + '|' + c.id, f = effFmt(c, row), kd = kindOf(c, f), lk = cellLocked(c, row), cl = 'ks-c' + (c.ro || !canEdit() || lk ? ' ro' : '') + (kd === 'number' ? ' num' : '') + (kd === 'checkbox' ? ' ctr' : '') + (f.al ? ' al-' + f.al : '');
       if (S.flash.has(k) && now - S.flash.get(k) < 1700) cl += ' fl';
-      html += '<div class="' + cl + '" data-c="' + i + '" style="left:' + (GUT + S.colX[i]) + 'px;width:' + S.colW[i] + 'px;height:' + RH + 'px;' + cellStyle(f) + '">' + cellHtml(c, v, f) + '</div>';
+      html += '<div class="' + cl + '" data-c="' + i + '" style="left:' + (GUT + S.colX[i]) + 'px;width:' + S.colW[i] + 'px;height:' + RH + 'px;' + cellStyle(f) + '">' + cellHtml(lk ? Object.assign({}, c, { ro: true }) : c, v, f) + '</div>';
     }
     el.innerHTML = html; return el;
   }
@@ -3373,7 +3387,7 @@ function mount(host, opts) {
     cs.forEach(function (c, i) {
       var sorted = S.sort && S.sort.id === c.id;
       html += '<div class="ks-hc' + (c.hidden ? ' hid' : '') + (S.act && S.act.c === i ? ' on' : '') + '" data-c="' + i + '" style="left:' + (GUT + S.colX[i]) + 'px;width:' + S.colW[i] + 'px;height:' + HH + 'px" title="' + esc(c.label) + '">' +
-        (c.ro ? ic('lock-simple', 13) : '') + (c.hidden ? ic('eye-slash', 13) : '') + tg(c) + '<span class="lb">' + esc(c.label) + '</span>' + (sorted ? ic(S.sort.dir > 0 ? 'sort-ascending' : 'sort-descending', 14) : '') +
+        (canEdit() ? '<i class="ks-grip" data-mv="' + i + '" title="Drag to reorder">\u283f</i>' : '') + ((c.ro || (S.data.form_locked && c.src === 'form')) ? ic('lock-simple', 13) : '') + (c.hidden ? ic('eye-slash', 13) : '') + tg(c) + '<span class="lb">' + esc(c.label) + '</span>' + (sorted ? ic(S.sort.dir > 0 ? 'sort-ascending' : 'sort-descending', 14) : '') +
         '<button class="mn" data-m="' + i + '" aria-label="Column menu">' + ic('caret-down', 13) + '</button><i class="rz" data-rz="' + i + '"></i></div>';
     });
     if (canEdit()) html += '<button class="ks-add" data-add="1" aria-label="Add column" title="Add column" style="left:' + (GUT + (S.colX.length ? S.colX[S.colX.length - 1] + S.colW[S.colW.length - 1] : 0)) + 'px;width:' + ADDW + 'px;height:' + HH + 'px">' + ic('plus', 15) + '</button>';
@@ -3442,6 +3456,7 @@ function mount(host, opts) {
   grid.addEventListener('mousedown', function (e) {
     if (e.button !== 0 || !S.data) return; closeMenu();
     var rz = e.target.closest('[data-rz]'); if (rz) return startResize(e, +rz.getAttribute('data-rz'));
+    var mvh = e.target.closest('[data-mv]'); if (mvh) return startColDrag(e, +mvh.getAttribute('data-mv'));
     if (e.target.closest('[data-m]')) { var i = +e.target.closest('[data-m]').getAttribute('data-m'), r = e.target.closest('[data-m]').getBoundingClientRect(); e.preventDefault(); return colMenu(i, r.left, r.bottom + 4); }
     if (e.target.closest('[data-add]')) { e.preventDefault(); var ab = e.target.closest('[data-add]').getBoundingClientRect(); return addColMenu(ab.left, ab.bottom + 4); }
     if (e.target === ed) return;
@@ -3464,7 +3479,7 @@ function mount(host, opts) {
     if (!e.target.closest('.ks-rows') || !S.view.length) return; e.preventDefault(); var p = hit(e), g = range();
     if (!g || p.r < g.r0 || p.r > g.r1) { if (p.gut) { setSel({ r: p.r, c: 0 }); S.foc = { r: p.r, c: cols().length - 1 }; paintSel(); } else setSel({ r: p.r, c: Math.max(0, p.c) }); g = range(); }
     var n = g.r1 - g.r0 + 1, ce = canEdit();
-    menu(e.clientX, e.clientY, [{ label: 'Copy', icon: 'copy', fn: function () { doCopy(); } }, { label: 'Paste', icon: 'clipboard', off: !ce, fn: function () { if (navigator.clipboard && navigator.clipboard.readText) navigator.clipboard.readText().then(doPaste).catch(function () { toast('Press Ctrl+V to paste'); }); else toast('Press Ctrl+V to paste'); } }, { label: 'Clear cells', icon: 'x', off: !ce, fn: clearSel }, { label: 'Format cells\u2026', icon: 'pencil-simple', off: !ce, fn: function () { formatDialog(); } }, { label: 'Clear formatting', icon: 'arrows-clockwise', off: !ce, fn: function () { clearFormat(); } }, '-', { label: 'Delete ' + n + ' row' + (n > 1 ? 's' : ''), icon: 'trash', danger: true, off: !ce, fn: deleteRows }]);
+    menu(e.clientX, e.clientY, [{ label: 'Copy', icon: 'copy', fn: function () { doCopy(); } }, { label: 'Paste', icon: 'clipboard', off: !ce, fn: function () { if (navigator.clipboard && navigator.clipboard.readText) navigator.clipboard.readText().then(doPaste).catch(function () { toast('Press Ctrl+V to paste'); }); else toast('Press Ctrl+V to paste'); } }, { label: 'Clear cells', icon: 'x', off: !ce, fn: clearSel }, { label: 'Format cells\u2026', icon: 'pencil-simple', off: !ce, fn: function () { formatDialog(); } }, { label: 'Clear formatting', icon: 'arrows-clockwise', off: !ce, fn: function () { clearFormat(); } }, '-', { label: 'Delete ' + n + ' row' + (n > 1 ? 's' : ''), icon: 'trash', danger: true, off: !ce || rowsLocked(g), fn: deleteRows }]);
   });
   function startResize(e, i) {
     e.preventDefault(); e.stopPropagation(); var x0 = e.clientX, w0 = S.colW[i], handle = e.target; handle.classList.add('on');
@@ -3605,11 +3620,11 @@ function mount(host, opts) {
   /* ── checkbox / stars: direct clicks + keyboard ── */
   function toggleSel() {
     var g = range(); if (!g || !guard()) return; var cs = cols(), l = [], first = null;
-    for (var r = g.r0; r <= g.r1; r++) { var row = rowObj(r); for (var c = g.c0; c <= g.c1; c++) { var col = cs[c]; if (col.ro || kindOf(col, effFmt(col, row)) !== 'checkbox') continue; if (first === null) first = !isTrue(row.v[col.id]); l.push({ row: row, col: col.id, v: first ? 'TRUE' : '' }); } }
+    for (var r = g.r0; r <= g.r1; r++) { var row = rowObj(r); for (var c = g.c0; c <= g.c1; c++) { var col = cs[c]; if (col.ro || cellLocked(col, row) || kindOf(col, effFmt(col, row)) !== 'checkbox') continue; if (first === null) first = !isTrue(row.v[col.id]); l.push({ row: row, col: col.id, v: first ? 'TRUE' : '' }); } }
     setCells(l);
   }
   function cellClick(e, p, was) {
-    var c = cols()[p.c], row = rowObj(p.r); if (!c || !row || c.ro || !canEdit()) return;
+    var c = cols()[p.c], row = rowObj(p.r); if (!c || !row || c.ro || !canEdit() || cellLocked(c, row)) return;
     var f = effFmt(c, row), kd = kindOf(c, f);
     if (kd === 'checkbox' && e.target.closest('[data-cb]')) setCells([{ row: row, col: c.id, v: isTrue(row.v[c.id]) ? '' : 'TRUE' }]);
     else if (kd === 'rating') { var st = e.target.closest('[data-st]'); if (st) { var n = +st.getAttribute('data-st'), cur = Math.round(parseFloat(row.v[c.id]) || 0); setCells([{ row: row, col: c.id, v: cur === n ? '' : String(n) }]); } }
@@ -3818,6 +3833,8 @@ function mount(host, opts) {
       { label: 'Sort A to Z', icon: 'sort-ascending', fn: function () { S.sort = { id: c.id, dir: 1 }; rebuildView(); renderAll(); } },
       { label: 'Sort Z to A', icon: 'sort-descending', fn: function () { S.sort = { id: c.id, dir: -1 }; rebuildView(); renderAll(); } },
       { label: 'Clear sort', icon: 'arrows-clockwise', off: !S.sort, fn: function () { S.sort = null; rebuildView(); renderAll(); } }, '-',
+      { label: 'Move left', glyph: '\u2190', off: !ce || i === 0, fn: function () { moveCol(i, i - 1); } },
+      { label: 'Move right', glyph: '\u2192', off: !ce || i >= cols().length - 1, fn: function () { moveCol(i, i + 1); } }, '-',
       { label: 'Rename column', icon: 'pencil-simple', off: !ce || sys, fn: function () { renameCol(i); } },
       { label: 'Format column\u2026', icon: 'list-checks', off: !ce || sys, fn: function () { formatDialog({ col: i }); } },
       { label: 'Reset column format', icon: 'arrows-clockwise', off: !ce || sys || !c.fmt, fn: function () { clearFormat('col', { r0: 0, r1: Math.max(0, S.view.length - 1), c0: i, c1: i }); } },
@@ -3837,11 +3854,15 @@ function mount(host, opts) {
 
   /* ── editing ─────────────────────────────────────────────── */
   function guard() { if (canEdit()) return true; var now = Date.now(); if (now - S.hintAt > 6000) { S.hintAt = now; if (S.data && S.data.editing_ready && !admin) toast('View only. Unlock editing to make changes.', 'Unlock', loginModal); else toast('View only'); } return false; }
-  function editable(vi, ci) { var c = cols()[ci]; return !!(c && !c.ro && canEdit()); }
+  function cellLocked(c, row) { return !!(S.data && S.data.form_locked && c && c.src === 'form' && row && !row.m); }
+  function rowsLocked(g) { if (!S.data || !S.data.form_locked || !g) return false; for (var r = g.r0; r <= g.r1; r++) if (!rowObj(r).m) return true; return false; }
+  var LOCKMSG = 'Form responses are locked by the admin. You can edit the columns and rows added in this sheet.';
+  function editable(vi, ci) { var c = cols()[ci]; return !!(c && !c.ro && canEdit() && !cellLocked(c, rowObj(vi))); }
   function startEdit(init, fromDbl) {
     if (!S.act) return; if (!canEdit()) { guard(); return; }
     var c = cols()[S.act.c]; if (c.ro) { toast(c.masked ? 'Hidden for privacy' : '"' + c.label + '" is filled automatically'); return; }
     var r = rowObj(S.act.r), v = r.v[c.id] || '', ef = effFmt(c, r), kd = kindOf(c, ef);
+    if (cellLocked(c, r)) { toast(LOCKMSG); return; }
     if (kd === 'checkbox') { if (!fromDbl && (init == null || init === ' ')) toggleSel(); return; }
     if (kd === 'rating') { if (!fromDbl && init != null && /^\d{1,2}$/.test(init)) { var rn = Math.min(+init, ef.max || 5); setCells([{ row: r, col: c.id, v: rn ? String(rn) : '' }]); } return; }
     if (kd === 'drop') { openPicker(S.act.r, S.act.c, init); return; }
@@ -3902,8 +3923,8 @@ function mount(host, opts) {
     if (!S.act || !guard() || !text) return; var data = parseTSV(text); if (data.length === 1 && data[0].length === 1 && data[0][0] === '') return;
     var g = range(), r0 = g.r0, c0 = g.c0, need = r0 + data.length - S.view.length;
     function apply() {
-      var l = []; for (var i = 0; i < data.length; i++) { if (r0 + i >= S.view.length) break; for (var j = 0; j < data[i].length; j++) { var ci = c0 + j; if (ci >= cols().length) break; if (editable(r0 + i, ci)) l.push({ row: rowObj(r0 + i), col: cols()[ci].id, v: data[i][j] }); } }
-      setCells(l); setSel({ r: r0, c: c0 }, { r: Math.min(S.view.length - 1, r0 + data.length - 1), c: Math.min(cols().length - 1, c0 + (data[0] || []).length - 1) }); toast('Pasted ' + l.length + ' cell' + (l.length === 1 ? '' : 's'));
+      var l = [], sk = 0; for (var i = 0; i < data.length; i++) { if (r0 + i >= S.view.length) break; for (var j = 0; j < data[i].length; j++) { var ci = c0 + j; if (ci >= cols().length) break; if (editable(r0 + i, ci)) l.push({ row: rowObj(r0 + i), col: cols()[ci].id, v: data[i][j] }); else if (cellLocked(cols()[ci], rowObj(r0 + i))) sk++; } }
+      setCells(l); setSel({ r: r0, c: c0 }, { r: Math.min(S.view.length - 1, r0 + data.length - 1), c: Math.min(cols().length - 1, c0 + (data[0] || []).length - 1) }); toast('Pasted ' + l.length + ' cell' + (l.length === 1 ? '' : 's') + (sk ? ' \u00b7 ' + sk + ' locked cell' + (sk === 1 ? '' : 's') + ' skipped' : ''));
     }
     if (need > 0 && !S.q && !S.sort) addRows(Math.min(100, need), apply); else apply();
   }
@@ -3914,7 +3935,7 @@ function mount(host, opts) {
     if (!guard()) return; api('/api/ls/x/rows/add', { method: 'POST', body: { count: n } }).then(function () { return refresh(true); }).then(function () { if (!cb) { setSel({ r: S.view.length - n, c: Math.max(0, S.act ? S.act.c : 0) }); grid.focus(); toast(n + ' row' + (n > 1 ? 's' : '') + ' added'); } cb && cb(); }).catch(function (e) { onApiError(e); });
   }
   function deleteRows() {
-    var g = range(); if (!g || !guard()) return; var keys = []; for (var r = g.r0; r <= g.r1; r++) keys.push(rowObj(r).key);
+    var g = range(); if (!g || !guard()) return; if (rowsLocked(g)) { toast('Form responses are locked by the admin. Only rows added in this sheet can be deleted.'); return; } var keys = []; for (var r = g.r0; r <= g.r1; r++) keys.push(rowObj(r).key);
     api('/api/ls/x/rows/delete', { method: 'POST', body: { keys: keys } }).then(function () { return refresh(true); }).then(function () { setSel(null); toast(keys.length + ' row' + (keys.length > 1 ? 's' : '') + ' deleted', 'Undo', function () { api('/api/ls/x/rows/restore', { method: 'POST', body: { keys: keys } }).then(function () { refresh(true); }).catch(onApiError); }); }).catch(function (e) { onApiError(e); });
   }
 
@@ -3943,6 +3964,82 @@ function mount(host, opts) {
       var a = D.createElement('a'), u = URL.createObjectURL(b); a.href = u; a.download = 'kfs-' + String(S.data.title || 'sheet').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 50) + '.xlsx'; D.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(u); }, 4000);
     }).catch(function (e) { toast(e.message); });
   }
+  /* ── column reorder (drag the grip, or use Move left / right in the column menu) ── */
+  function moveCol(from, to) {
+    var cs = S.data.columns; if (from === to || from < 0 || to < 0 || from >= cs.length || to >= cs.length || !guard()) return;
+    var c = cs.splice(from, 1)[0]; cs.splice(to, 0, c);
+    function rm(i) { if (i == null) return i; if (i === from) return to; if (from < to && i > from && i <= to) return i - 1; if (from > to && i >= to && i < from) return i + 1; return i; }
+    if (S.act) S.act.c = rm(S.act.c); if (S.anc) S.anc.c = rm(S.anc.c); if (S.foc) S.foc.c = rm(S.foc.c);
+    S.version = ''; layout(); renderAll();
+    api('/api/ls/x/cols/order', { method: 'POST', body: { order: cs.map(function (x) { return x.id; }) } }).catch(function (e) { onApiError(e); refresh(true); });
+  }
+  function colAt(cx) { var rc = rowsEl.getBoundingClientRect(), x = cx - rc.left - GUT, n = S.colX.length; if (x <= 0) return 0; for (var i = 0; i < n; i++) if (x < S.colX[i] + S.colW[i]) return i; return n - 1; }
+  function startColDrag(e, from) {
+    if (!canEdit()) { guard(); return; } e.preventDefault(); e.stopPropagation(); closeMenu();
+    var to = from, moved = false, ind = h('div', 'ks-dropln'), hc = hd.querySelector('.ks-hc[data-c="' + from + '"]');
+    hd.appendChild(ind); if (hc) hc.classList.add('drag'); D.body.style.cursor = 'grabbing';
+    function place() { ind.style.left = (GUT + (to > from ? S.colX[to] + S.colW[to] : S.colX[to]) - 1) + 'px'; }
+    function mv(ev) { moved = true; to = colAt(ev.clientX); place(); var rc = grid.getBoundingClientRect(); if (ev.clientX > rc.right - 40) grid.scrollLeft += 18; else if (ev.clientX < rc.left + GUT + 40) grid.scrollLeft -= 18; }
+    function up() { removeEventListener('mousemove', mv); removeEventListener('mouseup', up); D.body.style.cursor = ''; ind.remove(); if (hc) hc.classList.remove('drag'); if (moved && to !== from) moveCol(from, to); }
+    addEventListener('mousemove', mv); addEventListener('mouseup', up);
+  }
+
+  /* ── change history (master admin) ── */
+  function historyModal() {
+    var st = { off: 0, actor: '', kind: '', items: [], total: 0, more: false, busy: false, actors: null };
+    function who(a) { return String(a || '').replace(/^admin:/, ''); }
+    function clipv(s, n) { s = String(s == null ? '' : s); return s.length > n ? s.slice(0, n) + '\u2026' : s; }
+    function dayOf(x) { return new Date(x).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short' }); }
+    function timeOf(x) { return new Date(x).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', hour12: true }); }
+    function describe(e) {
+      var col = e.col_label ? '<b>' + esc(e.col_label) + '</b>' : (e.col_key ? 'a removed column' : ''), row = e.row_n ? ' \u00b7 row ' + e.row_n : (e.row_gone ? ' \u00b7 a deleted row' : ''), nv = e.new_value, j = null;
+      if (e.action === 'update_col' || e.action === 'add_col') { try { j = JSON.parse(nv || '{}'); } catch (x) {} }
+      switch (e.action) {
+        case 'edit': return 'edited ' + col + row + '<div class="df"><s>' + esc(clipv(e.old_value, 80) || 'empty') + '</s> \u2192 ' + (nv ? esc(clipv(nv, 80)) : '<i>cleared</i>') + '</div>';
+        case 'bulk_edit': return 'changed many cells<div class="df">' + esc(nv || '') + '</div>';
+        case 'add_rows': return 'added ' + esc(nv || '') + ' row(s)';
+        case 'delete_row': return 'deleted a row' + row; case 'restore_row': return 'restored a row' + row;
+        case 'add_col': return 'added a column' + (j && j.label ? ' <b>' + esc(j.label) + '</b>' : '');
+        case 'update_col': return 'changed column ' + (col || '') + (j && j.label ? ' \u2192 <b>' + esc(j.label) + '</b>' : '') + (j && j.hidden !== undefined ? (j.hidden ? ' (hidden)' : ' (unhidden)') : '');
+        case 'delete_col': return 'deleted a column';
+        case 'format': return 'formatted ' + esc(nv || 'cells');
+        case 'reorder_cols': return 'reordered the columns';
+        case 'set_lock': return esc((nv || 'changed form-response lock').toLowerCase());
+        case 'editor_add': return 'added editor <b>' + esc(nv || '') + '</b>';
+        case 'editor_revoke': return 'revoked editor <b>' + esc(nv || '') + '</b>';
+        default: return esc(e.action);
+      }
+    }
+    modal('<h3>' + ic('clock', 20) + 'Change history</h3><p>Who changed what in this sheet. Entries are kept for <b id="ks-hdays">45</b> days, then deleted automatically.</p>' +
+      '<div class="ks-hf"><select data-f="actor" aria-label="Person"><option value="">Everyone</option></select><select data-f="kind" aria-label="Type"><option value="">All changes</option><option value="edits">Cell edits</option><option value="structure">Rows, columns &amp; settings</option></select><span class="ks-sp"></span><button class="ks-btn" data-rf="1">' + ic('arrows-clockwise', 14) + 'Refresh</button></div><div id="ks-hb"></div>' +
+      '<div class="ks-act2"><button class="ks-btn" data-x="1">Close</button></div>', function (md, close) {
+      md.classList.add('wide'); var body = md.querySelector('#ks-hb'), selA = md.querySelector('[data-f=actor]');
+      function draw() {
+        var html = '', last = '';
+        st.items.forEach(function (e) { var d = dayOf(e.at); if (d !== last) { html += '<div class="ks-hday">' + esc(d) + '</div>'; last = d; } html += '<div class="ks-hl"><div class="t">' + esc(timeOf(e.at)) + '</div><div class="w"><span class="who">' + esc(who(e.actor)) + '</span><span class="ks-rl">' + esc(e.role) + '</span>' + describe(e) + '</div></div>'; });
+        if (!st.items.length) html = '<div class="ks-pe" style="padding:18px 4px">No changes recorded' + (st.actor || st.kind ? ' for this filter' : ' yet') + '.</div>';
+        else html = '<div class="ks-sub" style="margin:2px 0 0">' + st.total + ' change' + (st.total === 1 ? '' : 's') + ' in the last 45 days</div>' + html;
+        if (st.more) html += '<div style="text-align:center;margin-top:12px"><button class="ks-btn" data-more="1">Load more</button></div>';
+        body.innerHTML = html;
+      }
+      function load(reset) {
+        if (st.busy) return; st.busy = true; if (reset) { st.off = 0; st.items = []; body.innerHTML = '<div class="ks-sk" style="padding:6px 0"><i></i><i></i><i></i></div>'; }
+        api('/api/ls/x/history?limit=100&offset=' + st.off + (st.actor ? '&actor=' + encodeURIComponent(st.actor) : '') + (st.kind ? '&kind=' + st.kind : '')).then(function (d) {
+          st.busy = false;
+          if (!d.ready) { body.innerHTML = '<div class="ks-banner" style="border-radius:10px">' + esc(d.hint || 'History is not available yet.') + '</div>'; return; }
+          if (d.keep_days) md.querySelector('#ks-hdays').textContent = d.keep_days;
+          if (st.off === 0) st.total = d.total || 0;
+          st.items = st.items.concat(d.entries); st.off += d.entries.length; st.more = d.entries.length >= 100;
+          if (d.actors && !st.actors) { st.actors = d.actors; selA.innerHTML = '<option value="">Everyone</option>' + d.actors.map(function (a) { return '<option value="' + esc(a) + '">' + esc(who(a)) + '</option>'; }).join(''); selA.value = st.actor; }
+          draw();
+        }).catch(function (e) { st.busy = false; body.innerHTML = '<div class="ks-err">' + esc(e.message) + '</div>'; });
+      }
+      md.addEventListener('change', function (e) { var f = e.target.getAttribute && e.target.getAttribute('data-f'); if (!f) return; st[f] = e.target.value; load(true); });
+      md.addEventListener('click', function (e) { if (e.target.closest('[data-x]')) close(); else if (e.target.closest('[data-rf]')) { st.actors = null; load(true); } else if (e.target.closest('[data-more]')) load(false); });
+      load(true);
+    });
+  }
+
   function loginModal() {
     modal('<h3>' + ic('lock-key-open', 20) + 'Unlock editing</h3><p>Use the name and password the admin gave you. Everyone else with the link can still view the sheet live.</p>' +
       '<label class="ks-fld"><span>Your name</span><input id="ks-ln" autocomplete="username" maxlength="60"></label><label class="ks-fld"><span>Password</span><input id="ks-lp" type="password" autocomplete="current-password"></label><div class="ks-err" id="ks-le"></div>' +
@@ -3954,10 +4051,19 @@ function mount(host, opts) {
       });
   }
   function accessModal() {
-    var close = modal('<h3>' + ic('users', 20) + 'Who can edit</h3><p>Anyone with the share link can view. Only people listed here can edit, using the name and password you set. Revoking removes access immediately.</p><div id="ks-el" class="ks-sk" style="padding:0"><i></i><i></i></div>' +
+    var close = modal('<h3>' + ic('users', 20) + 'Who can edit</h3><p>Anyone with the share link can view. Only people listed here can edit, using the name and password you set. Revoking removes access immediately.</p><div id="ks-lk"></div><div id="ks-el" class="ks-sk" style="padding:0"><i></i><i></i></div>' +
       '<div style="margin-top:14px;border-top:1px solid var(--ln);padding-top:14px"><div class="ks-row"><label class="ks-fld" style="flex:1;margin:0"><span>Name</span><input id="ks-en" maxlength="60" placeholder="e.g. Aarav (volunteer)"></label><label class="ks-fld" style="flex:1;margin:0"><span>Password (6+)</span><input id="ks-ep" maxlength="64" placeholder="Set a password"></label></div>' +
       '<div class="ks-err" id="ks-ee"></div><div class="ks-act2"><button class="ks-btn" data-gen="1">Generate password</button><button class="ks-btn pri" data-add="1">' + ic('user-plus', 15) + 'Add editor</button></div></div>', function (md) {
-      var list = md.querySelector('#ks-el'), er = md.querySelector('#ks-ee');
+      var list = md.querySelector('#ks-el'), er = md.querySelector('#ks-ee'), lkEl = md.querySelector('#ks-lk');
+      function drawLk() {
+        var on = !!S.data.lock_form, m = !!S.data.is_master;
+        lkEl.innerHTML = '<label class="ks-chk ks-lkr"><input type="checkbox" data-lk="1"' + (on ? ' checked' : '') + (m ? '' : ' disabled') + '><span><b>Lock form responses for editors</b><br><span class="ks-hint" style="margin:0">' + (on ? 'Editors can only change the columns and rows added in this sheet. Form answers stay read-only.' : 'Editors can also change the answers people submitted through the form.') + (m ? '' : ' Only the master admin can change this.') + '</span></span></label>';
+      }
+      drawLk();
+      lkEl.addEventListener('change', function (e) {
+        var t = e.target; if (!t.hasAttribute('data-lk')) return; er.textContent = '';
+        api('/api/ls/x/settings', { method: 'POST', body: { lock_form: t.checked } }).then(function () { return refresh(true); }).then(function () { drawLk(); toast(t.checked ? 'Form responses locked for editors' : 'Editors can now edit form responses'); }).catch(function (x) { er.textContent = x.message; drawLk(); });
+      });
       function load() { api('/api/ls/x/editors').then(function (d) {
         if (!d.ready) { list.className = ''; list.innerHTML = '<div class="ks-banner" style="border-radius:10px">' + esc(d.hint || 'Run live-sheets.sql in Supabase first.') + '</div>'; return; }
         list.className = ''; var act = d.editors.filter(function (x) { return !x.revoked_at; });
@@ -4042,6 +4148,11 @@ const _lsMount = function mountLiveSheets(app, deps) {
   const PAGE = 1000, MAX_VAL = 2000, MAX_CELLS = 400;
   const SESSION_MS = { share: 12 * 3600e3, admin: 3600e3 };
   const SQL_HINT = "Run live-sheets.sql in Supabase to enable editing.";
+  const LOG_HINT = "Run live-sheets-history.sql once in Supabase to enable change history.";
+  const DEFAULT_LOCK_FORM = true;     // editors may NOT change form answers unless the master admin allows it
+  const LOG_DAYS = 45, LOG_CAP = 5000, LOG_VAL = 200, LOG_BULK = 40;   // history: keep 45 days, max 5000 rows / sheet
+  const settingsOf = (sheet) => (sheet && sheet.col_meta && sheet.col_meta.__settings) || {};
+  const formLocked = (sheet) => { const v = settingsOf(sheet).lock_form; return v === undefined ? DEFAULT_LOCK_FORM : !!v; };
 
   /* ── small helpers ─────────────────────────────────────────────────────────── */
   const sha256 = (s) => crypto.createHash("sha256").update(s).digest("hex");
@@ -4186,7 +4297,7 @@ const _lsMount = function mountLiveSheets(app, deps) {
     const regBy = new Map(regs.map((r) => [normEmail(r.email), r]));
     const cols = [{ id: "__ts", label: "Submitted", type: "time", ro: true }];
     if (hasPaid) cols.push({ id: "__paid", label: "Paid (₹)", type: "number", ro: true });
-    for (const q of qs) cols.push({ id: q.id, label: q.label || q.id, type: q.type || "text", options: (q.options || []).filter(Boolean) });
+    for (const q of qs) cols.push({ id: q.id, label: q.label || q.id, type: q.type || "text", options: (q.options || []).filter(Boolean), src: "form" });
     if (hasIn) cols.push({ id: "__in", label: "Checked in", type: "check", ro: true }, { id: "__in_at", label: "Check-in time", type: "time", ro: true }, { id: "__in_by", label: "Checked in by", type: "text", ro: true });
 
     const out = rows.map((r) => {
@@ -4214,8 +4325,13 @@ const _lsMount = function mountLiveSheets(app, deps) {
 
   function compose(kind, id, base, sheet, ov, version) {
     const meta = (sheet && sheet.col_meta) || {};
-    const cols = base.cols.map((c) => { const m = meta[c.id]; return m ? { ...c, label: m.label || c.label, width: m.width, hidden: !!m.hidden, ...(m.fmt ? { fmt: m.fmt } : {}) } : c; });
+    let cols = base.cols.map((c) => { const m = meta[c.id]; return m ? { ...c, label: m.label || c.label, width: m.width, hidden: !!m.hidden, ...(m.fmt ? { fmt: m.fmt } : {}) } : c; });
     for (const [cid, m] of Object.entries(meta)) if (m && m.custom) cols.push({ id: cid, label: m.label || "Column", type: m.type || "text", custom: true, width: m.width, hidden: !!m.hidden, ...(m.fmt ? { fmt: m.fmt } : {}) });
+    const order = settingsOf(sheet).order;                       // saved column order (unknown / new columns go last)
+    if (Array.isArray(order) && order.length) {
+      const pos = new Map(order.map((x, i) => [x, i]));
+      cols = cols.map((c, i) => ({ c, k: pos.has(c.id) ? pos.get(c.id) : order.length + i })).sort((a, b) => a.k - b.k).map((x) => x.c);
+    }
     const colIds = new Set(cols.map((c) => c.id)), roIds = new Set(cols.filter((c) => c.ro).map((c) => c.id));
     const rmeta = new Map(ov.rows.map((r) => [r.row_key, r]));
     const by = new Map(), fby = new Map();
@@ -4242,7 +4358,7 @@ const _lsMount = function mountLiveSheets(app, deps) {
       rows.push({ key: m.row_key, v, manual: true, ...(fby.get(m.row_key) ? { f: fby.get(m.row_key) } : {}) });
     }
     rows.forEach((r, i) => { r.n = i + 1; });
-    return { kind, id, title: base.title, columns: cols, rows, version, editing_ready: !!sheet, sheet_id: sheet ? sheet.id : null, rowKeys: new Set(rows.map((r) => r.key)), deletedKeys: new Set(ov.rows.filter((r) => r.deleted).map((r) => r.row_key)) };
+    return { kind, id, title: base.title, columns: cols, rows, version, editing_ready: !!sheet, lock_form: formLocked(sheet), sheet_id: sheet ? sheet.id : null, rowKeys: new Set(rows.map((r) => r.key)), deletedKeys: new Set(ov.rows.filter((r) => r.deleted).map((r) => r.row_key)) };
   }
 
   /* cheap "did anything change?" probe — 5 tiny queries */
@@ -4297,13 +4413,14 @@ const _lsMount = function mountLiveSheets(app, deps) {
         if (c.masked && x) x = c.type === "phone" || /phone|mobile|whatsapp/i.test(c.label) ? maskPhone(x) : EMAIL_RE.test(x.trim()) ? maskEmail(x.trim()) : x;
         v[c.id] = x;
       }
-      const out = { key: r.key, n: r.n, v };
+      const out = { key: r.key, n: r.n, v }; if (r.manual) out.m = 1;
       if (r.f) { const f = {}; for (const k in r.f) if (k === "*" || colIds.has(k)) f[k] = r.f[k]; if (Object.keys(f).length) out.f = f; }
       return out;
     });
     return {
       title: (ctx.share && ctx.share.title) || ds.title, columns, rows, version: ds.version,
       role: ctx.role, can_edit: privileged(ctx) && ds.editing_ready, me: ctx.name || null,
+      is_master: !!ctx.master, form_locked: ctx.role === "editor" && !!ds.lock_form, ...(privileged(ctx) ? { lock_form: !!ds.lock_form } : {}),
       editing_ready: ds.editing_ready, allow_download: ctx.role === "admin" || !ctx.share || ctx.share.allow_download !== false,
       masked: !!(ctx.share && ctx.share.mask_pii), expires_at: (ctx.share && ctx.share.expires_at) || null,
     };
@@ -4374,7 +4491,7 @@ const _lsMount = function mountLiveSheets(app, deps) {
     const p = verify(req.headers["x-ls-session"] || req.query.s);
     if (!p) { res.status(401).json({ error: "Session expired", reauth: true }); return null; }
     let ctx;
-    if (p.k === "admin") ctx = { role: "admin", name: p.name, aid: p.aid, kind: p.kind, id: p.id, share: null, exp: p.exp };
+    if (p.k === "admin") ctx = { role: "admin", name: p.name, aid: p.aid, kind: p.kind, id: p.id, share: null, exp: p.exp, master: !!p.m };
     else {
       const share = await loadShare("id", p.sid);
       if (!share) { res.status(404).json({ error: "This link is invalid, expired or has been revoked.", gone: true }); return null; }
@@ -4386,6 +4503,7 @@ const _lsMount = function mountLiveSheets(app, deps) {
     }
     if (need === "edit" && !privileged(ctx)) { res.status(403).json({ error: "View only — unlock editing with your editor password." }); return null; }
     if (need === "admin" && ctx.role !== "admin") { res.status(403).json({ error: "Admin only" }); return null; }
+    if (need === "master" && !ctx.master) { res.status(403).json({ error: "Only the master admin can do this" }); return null; }
     return ctx;
   }
   const actor = (ctx) => (ctx.role === "admin" ? "admin:" : "") + (ctx.name || "viewer");
@@ -4452,7 +4570,7 @@ const _lsMount = function mountLiveSheets(app, deps) {
   }, wrap(async (req, res) => {
     noStore(res);
     const name = req.admin.name || req.admin.username || "Admin", exp = Date.now() + SESSION_MS.admin;
-    res.json({ session: sign({ k: "admin", kind: req.params.kind, id: req.params.id, aid: req.admin.id, name, exp }), role: "admin", name, exp });
+    res.json({ session: sign({ k: "admin", kind: req.params.kind, id: req.params.id, aid: req.admin.id, name, m: req.admin.role === "master", exp }), role: "admin", name, exp });
   }));
 
   /* ── read ──────────────────────────────────────────────────────────────────── */
@@ -4506,10 +4624,57 @@ const _lsMount = function mountLiveSheets(app, deps) {
   }));
 
   /* ── write: cells ──────────────────────────────────────────────────────────── */
+  /* ── change log: buffered + coalesced, 45-day retention, per-sheet cap ───────── */
+  const logClip = (v) => (v == null ? null : String(v).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").slice(0, LOG_VAL));
+  const logColErr = (e) => !!e && (isMissing(e) || e.code === "42703" || e.code === "PGRST204" || /column .* does not exist|could not find the/i.test(e.message || ""));
+  const logBuf = new Map(); let logSeq = 0, logTimer = null, logBusy = null;
   function writeLog(sheet, ctx, rows) {
-    if (!rows.length) return;
-    supabase.from("live_sheet_log").insert(rows.map((r) => ({ sheet_id: sheet.id, actor: actor(ctx), role: ctx.role, ...r }))).then(() => {}, () => {});
+    const who = actor(ctx), at = new Date().toISOString();
+    for (const r of rows) {
+      const e = { sheet_id: sheet.id, actor: who, role: ctx.role, action: r.action, row_key: r.row_key == null ? null : String(r.row_key), col_key: r.col_key == null ? null : String(r.col_key), old_value: logClip(r.old_value), new_value: logClip(r.new_value), created_at: at };
+      if (e.action === "edit") {                         // same person re-editing a cell → one entry (first old → last new)
+        const k = [e.sheet_id, e.actor, e.row_key, e.col_key].join("\u0001"), ex = logBuf.get(k);
+        if (ex) { ex.new_value = e.new_value; ex.created_at = at; if ((ex.new_value || "") === (ex.old_value || "")) logBuf.delete(k); continue; }
+        logBuf.set(k, e);
+      } else logBuf.set("x" + (++logSeq), e);
+    }
+    if (logBuf.size >= 300) flushLog().catch(() => {});
+    else if (!logTimer && logBuf.size) { logTimer = setTimeout(() => flushLog().catch(() => {}), 8000); logTimer.unref && logTimer.unref(); }
   }
+  async function flushLog() {
+    clearTimeout(logTimer); logTimer = null;
+    if (logBusy) { try { await logBusy; } catch {} }
+    if (!logBuf.size) return;
+    const batch = [...logBuf.values()]; logBuf.clear();
+    logBusy = (async () => {
+      for (let i = 0; i < batch.length; i += 200) {
+        const chunk = batch.slice(i, i + 200);
+        let { error } = await supabase.from("live_sheet_log").insert(chunk);
+        if (error && logColErr(error)) ({ error } = await supabase.from("live_sheet_log").insert(chunk.map(({ created_at, ...r }) => r)));   // history SQL not run yet
+        if (error) console.error("[live-sheets] log", error.message);
+      }
+      new Set(batch.map((b) => b.sheet_id)).forEach(trimLog);
+    })();
+    try { await logBusy; } finally { logBusy = null; }
+  }
+  const trimAt = new Map();
+  async function trimLog(sheetId) {                        // keep at most LOG_CAP newest rows per sheet (checked ≤ once / 10 min)
+    if (Date.now() - (trimAt.get(sheetId) || 0) < 600e3) return; trimAt.set(sheetId, Date.now());
+    try {
+      const { count, error } = await supabase.from("live_sheet_log").select("sheet_id", { count: "exact", head: true }).eq("sheet_id", sheetId);
+      if (error || !count || count <= LOG_CAP) return;
+      const { data } = await supabase.from("live_sheet_log").select("created_at").eq("sheet_id", sheetId).order("created_at", { ascending: false }).range(LOG_CAP - 1, LOG_CAP - 1);
+      if (data && data[0]) await supabase.from("live_sheet_log").delete().eq("sheet_id", sheetId).lt("created_at", data[0].created_at);
+    } catch {}
+  }
+  async function purgeLogs() {                             // delete everything older than LOG_DAYS (all sheets, one query)
+    try {
+      const { error } = await supabase.from("live_sheet_log").delete().lt("created_at", new Date(Date.now() - LOG_DAYS * 864e5).toISOString());
+      if (error && !logColErr(error)) console.error("[live-sheets] log purge", error.message);
+    } catch {}
+  }
+  setTimeout(purgeLogs, 90e3).unref(); setInterval(purgeLogs, 6 * 3600e3).unref();
+  for (const sig of ["SIGTERM", "SIGINT"]) process.once(sig, () => { Promise.race([flushLog(), new Promise((r) => setTimeout(r, 3000))]).catch(() => {}).finally(() => process.kill(process.pid, sig)); });
   async function needSheet(ctx) {
     const sheet = await getSheet(ctx.kind, ctx.id, true);
     if (!sheet) throw Object.assign(new Error(SQL_HINT), { status: 503 });
@@ -4525,10 +4690,12 @@ const _lsMount = function mountLiveSheets(app, deps) {
       const ds = await getDataset(ctx.kind, ctx.id, false);
       const okCols = new Map(visibleColumns(ds, ctx).filter((c) => !c.ro).map((c) => [c.id, c]));
       const rowByKey = new Map(ds.rows.map((r) => [r.key, r]));
+      const locked = ctx.role === "editor" && !!ds.lock_form;       // editors: only added columns / rows made in the sheet
       const now = new Date().toISOString(), up = [], logs = [], patch = [], rejected = [];
       for (const c of list) {
         const row = rowByKey.get(String(c.r)), col = okCols.get(String(c.c));
         if (!row || !col) { rejected.push({ r: c.r, c: c.c }); continue; }
+        if (locked && col.src === "form" && !row.manual) { rejected.push({ r: c.r, c: c.c, locked: true }); continue; }
         const val = cleanVal(c.v);
         if ((row.v[col.id] || "") === val) continue;
         up.push({ sheet_id: sheet.id, row_key: row.key, col_key: col.id, value: val, updated_by: actor(ctx), updated_at: now });
@@ -4538,7 +4705,10 @@ const _lsMount = function mountLiveSheets(app, deps) {
       if (up.length) {
         const { error } = await supabase.from("live_sheet_cells").upsert(up, { onConflict: "sheet_id,row_key,col_key" });
         if (error) throw new Error(error.message);
-        writeLog(sheet, ctx, logs);
+        if (logs.length > LOG_BULK) {                              // big paste → one summary entry instead of hundreds
+          const rs = new Set(logs.map((l) => l.row_key)), cn = [...new Set(logs.map((l) => l.col_key))].map((id) => (okCols.get(id) || {}).label || id);
+          writeLog(sheet, ctx, [{ action: "bulk_edit", new_value: logs.length + " cells in " + rs.size + " rows · " + cn.slice(0, 4).join(", ") + (cn.length > 4 ? " +" + (cn.length - 4) + " more" : "") }]);
+        } else writeLog(sheet, ctx, logs);
       }
       return { patch, rejected };
     });
@@ -4575,6 +4745,10 @@ const _lsMount = function mountLiveSheets(app, deps) {
     const ctx = await resolve(req, res, "edit"); if (!ctx) return;
     const keys = keyList(req.body); if (!keys.length) return res.status(400).json({ error: "No rows" });
     const sheet = await needSheet(ctx);
+    if (ctx.role === "editor" && keys.some((k) => !k.startsWith("m_"))) {
+      const ds0 = await getDataset(ctx.kind, ctx.id, false);
+      if (ds0.lock_form) return res.status(403).json({ error: "Form responses are locked by the admin. Only rows added in this sheet can be deleted." });
+    }
     await structural(ctx, sheet, String(req.headers["x-ls-cid"] || ""), async () => {
       const { error } = await supabase.from("live_sheet_rows").upsert(keys.map((k) => ({ sheet_id: sheet.id, row_key: k, manual: k.startsWith("m_"), deleted, created_by: actor(ctx) })), { onConflict: "sheet_id,row_key", ignoreDuplicates: false });
       if (error) throw new Error(error.message);
@@ -4598,11 +4772,11 @@ const _lsMount = function mountLiveSheets(app, deps) {
       return out;
     });
   }
-  const colWrite = (action, fn) => wrap(async (req, res) => {
-    const ctx = await resolve(req, res, "edit"); if (!ctx) return;
+  const colWrite = (action, fn, need) => wrap(async (req, res) => {
+    const ctx = await resolve(req, res, need || "edit"); if (!ctx) return;
     const sheet = await needSheet(ctx), cid = String(req.headers["x-ls-cid"] || "");
     const out = await held(ctx.kind, ctx.id, () => mutateMeta(ctx, sheet, (meta) => fn(req.body || {}, meta, sheet, ctx)));
-    writeLog(sheet, ctx, [{ action, col_key: out && out.id, new_value: JSON.stringify(req.body || {}).slice(0, 300) }]);
+    if (!(out && out.quiet)) writeLog(sheet, ctx, [{ action, col_key: out && out.id, new_value: (out && out.note) || JSON.stringify(req.body || {}).slice(0, LOG_VAL) }]);
     broadcast(hubFor(ctx.kind, ctx.id), { t: "changed", cid });
     res.json({ ok: true, ...(out || {}) });
   });
@@ -4620,7 +4794,7 @@ const _lsMount = function mountLiveSheets(app, deps) {
     if (b.width !== undefined) m.width = Math.max(60, Math.min(700, parseInt(b.width, 10) || 140));
     if (b.hidden !== undefined) m.hidden = !!b.hidden;
     if (b.fmt !== undefined) { const fm = sanitizeFmt(b.fmt); if (fm && Object.keys(fm).length) m.fmt = fm; else delete m.fmt; }
-    return { id };
+    return { id, quiet: b.label === undefined && b.hidden === undefined && b.fmt === undefined };   // plain width drags aren't logged
   }));
   app.post("/api/ls/x/cols/delete", writeLimit, colWrite("delete_col", async (b, meta, sheet) => {
     const id = String(b.id || "");
@@ -4629,6 +4803,23 @@ const _lsMount = function mountLiveSheets(app, deps) {
     await supabase.from("live_sheet_cells").delete().eq("sheet_id", sheet.id).in("col_key", [id, "~f:" + id]);
     return { id };
   }));
+
+  /* column order: any editor/admin; merged into the saved order so columns hidden from this person keep their slot */
+  app.post("/api/ls/x/cols/order", writeLimit, colWrite("reorder_cols", async (b, meta, sheet, ctx) => {
+    const ds = await getDataset(ctx.kind, ctx.id, false), cur = ds.columns.map((c) => c.id), have = new Set(cur);
+    for (const [id, m] of Object.entries(meta)) if (m && m.custom && !have.has(id)) { cur.push(id); have.add(id); }
+    const sent = [], seenS = new Set();
+    for (const x of Array.isArray(b.order) ? b.order.slice(0, 300) : []) { const id = String(x); if (have.has(id) && !seenS.has(id)) { seenS.add(id); sent.push(id); } }
+    if (sent.length < 2) throw Object.assign(new Error("Nothing to reorder"), { status: 400 });
+    let i = 0; const st = (meta.__settings = meta.__settings || {});
+    st.order = cur.map((id) => (seenS.has(id) ? sent[i++] : id));
+    return { note: "Column order changed" };
+  }));
+  /* sheet settings: master admin only (lock / unlock form answers for editors) */
+  app.post("/api/ls/x/settings", writeLimit, colWrite("set_lock", (b, meta) => {
+    const st = (meta.__settings = meta.__settings || {}); st.lock_form = !!b.lock_form;
+    return { note: st.lock_form ? "Locked form responses for editors" : "Editors can now edit form responses" };
+  }, "master"));
 
   /* ── write: formats (per cell, or per row via col "*") ─────────────────────── */
   app.post("/api/ls/x/fmt", writeLimit, wrap(async (req, res) => {
@@ -4678,15 +4869,45 @@ const _lsMount = function mountLiveSheets(app, deps) {
     const salt = rid(16), { data, error } = await supabase.from("live_sheet_editors").insert([{ sheet_id: sheet.id, name, pass_salt: salt, pass_hash: hash(pw, salt), created_by: ctx.name }]).select("id,name").single();
     if (error) return res.status(500).json({ error: "Could not add editor" });
     logActivity(ctx.aid, ctx.name, "live_sheet_editor_add", "live_sheet", `${ctx.kind}:${ctx.id} → ${name}`).catch(() => {});
+    writeLog(sheet, ctx, [{ action: "editor_add", new_value: name }]);
     res.json({ ok: true, editor: data });
   }));
   app.post("/api/ls/x/editors/revoke", writeLimit, wrap(async (req, res) => {
     const ctx = await resolve(req, res, "admin"); if (!ctx) return;
     const sheet = await needSheet(ctx), id = String((req.body && req.body.id) || "");
+    const { data: ed0 } = await supabase.from("live_sheet_editors").select("name").eq("id", id).eq("sheet_id", sheet.id).maybeSingle();
     await supabase.from("live_sheet_editors").update({ revoked_at: new Date().toISOString() }).eq("id", id).eq("sheet_id", sheet.id);
+    writeLog(sheet, ctx, [{ action: "editor_revoke", new_value: ed0 && ed0.name }]);
     editorCache.delete(id);
     logActivity(ctx.aid, ctx.name, "live_sheet_editor_revoke", "live_sheet", `${ctx.kind}:${ctx.id} → ${id}`).catch(() => {});
     res.json({ ok: true });
+  }));
+
+  /* ── change history (master admin only) ────────────────────────────────────── */
+  app.get("/api/ls/x/history", readLimit, wrap(async (req, res) => {
+    noStore(res);
+    const ctx = await resolve(req, res, "master"); if (!ctx) return;
+    const sheet = await getSheet(ctx.kind, ctx.id, false);
+    if (!sheet) return res.json({ ready: false, entries: [], hint: SQL_HINT });
+    await flushLog().catch(() => {});
+    const limit = Math.max(1, Math.min(parseInt(req.query.limit, 10) || 100, 200)), offset = Math.max(0, Math.min(parseInt(req.query.offset, 10) || 0, LOG_CAP));
+    const cutoff = new Date(Date.now() - LOG_DAYS * 864e5).toISOString();
+    let q = supabase.from("live_sheet_log").select("created_at,actor,role,action,row_key,col_key,old_value,new_value", offset ? {} : { count: "exact" })
+      .eq("sheet_id", sheet.id).gte("created_at", cutoff).order("created_at", { ascending: false }).range(offset, offset + limit - 1);
+    if (req.query.actor) q = q.eq("actor", String(req.query.actor).slice(0, 100));
+    if (req.query.kind === "edits") q = q.in("action", ["edit", "bulk_edit"]);
+    else if (req.query.kind === "structure") q = q.not("action", "in", "(edit,bulk_edit)");
+    const { data, error, count } = await q;
+    if (error) { if (logColErr(error)) return res.json({ ready: false, entries: [], hint: LOG_HINT }); throw new Error(error.message); }
+    const ds = await getDataset(ctx.kind, ctx.id, false), rowN = new Map(ds.rows.map((r) => [r.key, r.n])), colL = new Map(ds.columns.map((c) => [c.id, c.label]));
+    const entries = (data || []).map((e) => ({ at: e.created_at, actor: e.actor, role: e.role, action: e.action, row_key: e.row_key, col_key: e.col_key, old_value: e.old_value, new_value: e.new_value, row_n: rowN.get(e.row_key) || null, row_gone: !!e.row_key && !rowN.has(e.row_key), col_label: e.col_key ? (colL.get(e.col_key) || null) : null }));
+    const out = { ready: true, entries, keep_days: LOG_DAYS };
+    if (!offset) {
+      out.total = count || 0;
+      const { data: eds } = await supabase.from("live_sheet_editors").select("name").eq("sheet_id", sheet.id);
+      out.actors = [...new Set([...(eds || []).map((x) => x.name), actor(ctx), ...entries.map((e) => e.actor)].filter(Boolean))];
+    }
+    res.json(out);
   }));
 
   /* instant push for things that happen outside the sheet (scanner check-in, new form submit) */
@@ -4699,7 +4920,7 @@ const _lsMount = function mountLiveSheets(app, deps) {
   }
 
   console.log("[live-sheets] mounted: /sheet/:token, /live/admin/:kind/:id, /api/ls/*");
-  return { probe, getDataset, present, notify, _internals: { sign, verify, compose } };
+  return { probe, getDataset, present, notify, flushLog, _internals: { sign, verify, compose } };
 };
 
 global.__ksLive = _lsMount(app, {
