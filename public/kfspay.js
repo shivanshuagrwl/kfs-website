@@ -13,7 +13,8 @@
   'use strict';
 
   var POLL_MS = 3000;
-  var DONE_HOLD_MS = 1100;
+  var DONE_HOLD_MS = 3700;   // success animation: ~2.7s of motion + ~1s hold
+  var LOGO = '/images/kfs-logo-transparent.png';
   var CLOSE_MS = 160;
 
   /* ───────────────────────── gateway lookup ───────────────────────── */
@@ -94,7 +95,30 @@
     '.kp-panel.kp-swap{animation:kp-in .22s var(--kp-out) both}',
     '@keyframes kp-in{from{opacity:0;transform:translateY(6px)}}',
     '@media (max-width:560px){.kp-overlay{align-items:flex-end;padding:0}.kp-sheet{max-width:none;border-radius:22px 22px 0 0;padding-bottom:calc(22px + env(safe-area-inset-bottom));transform:translateY(28px);max-height:92dvh}.kp-overlay.is-out .kp-sheet{transform:translateY(20px)}}',
-    '@media (prefers-reduced-motion:reduce){.kp-overlay,.kp-sheet,.kp-x,.kp-btn,.kp-more button,.kp-panel.kp-swap{transition:none!important;animation:none!important}.kp-dot{animation:none}.kp-tick circle,.kp-tick path{animation:none;stroke-dashoffset:0}.kp-tick::after{display:none}}'
+    '.kp-ok{--kp-ac:#34c759;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;min-height:300px;padding:10px 4px 6px;text-align:center}',
+    '.kp-ok.is-pending{--kp-ac:#e0a526}',
+    '.kp-slot{position:relative;width:64px;height:64px;display:grid}',
+    '.kp-slot>*{grid-area:1/1;place-self:center}',
+    '.kp-lg{width:64px;height:64px;object-fit:contain;opacity:0;animation:kp-lgin .5s var(--kp-out) 1.3s both}',
+    '.kp-lgtxt{display:grid;place-items:center;font-weight:800;font-size:22px;letter-spacing:.04em}',
+    '.kp-mc{width:78px;height:78px;animation:kp-mout .3s ease-in 1.2s forwards}',
+    '.kp-mc *{fill:none;stroke:var(--kp-ac);stroke-width:4;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:1;stroke-dashoffset:1}',
+    '.kp-mc circle{animation:kp-dr .7s var(--kp-out) .15s forwards}',
+    '.kp-mc path{animation:kp-dr .4s var(--kp-out) .65s forwards}',
+    '.kp-word{display:flex;overflow:hidden;font-size:40px;line-height:1.05;font-weight:800;letter-spacing:-.03em;padding:2px 2px 4px}',
+    '.kp-word i{display:block;font-style:normal;transform:translateY(105%);animation:kp-rise .6s var(--kp-out) calc(1.6s + var(--i) * .07s) both}',
+    '.kp-ul{display:block;width:56px;height:3px;border-radius:2px;background:var(--kp-ac);transform:scaleX(0);animation:kp-ul .5s var(--kp-out) 2.1s both}',
+    '.kp-msg{margin-top:6px;opacity:0;animation:kp-up .4s var(--kp-out) 2.3s both}',
+    '.kp-msg h3{margin:0 0 4px;font-size:16px;font-weight:600}',
+    '.kp-msg p{margin:0 auto;max-width:260px;font-size:12px;line-height:1.5;color:var(--grey,#888)}',
+    '@keyframes kp-dr{to{stroke-dashoffset:0}}',
+    '@keyframes kp-mout{to{opacity:0;transform:scale(.8)}}',
+    '@keyframes kp-lgin{from{opacity:0;transform:scale(.6)}to{opacity:1;transform:none}}',
+    '@keyframes kp-rise{from{transform:translateY(105%)}to{transform:none}}',
+    '@keyframes kp-ul{from{transform:scaleX(0)}to{transform:none}}',
+    '@keyframes kp-up{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}',
+    '@media (prefers-reduced-motion:reduce){.kp-overlay,.kp-sheet,.kp-x,.kp-btn,.kp-more button,.kp-panel.kp-swap{transition:none!important;animation:none!important}.kp-dot{animation:none}.kp-tick circle,.kp-tick path{animation:none;stroke-dashoffset:0}.kp-tick::after{display:none}}',
+    '@media (prefers-reduced-motion:reduce){.kp-ok *{animation-duration:.01ms!important;animation-delay:0s!important}}'
   ].join('\n');
   var cssDone = false;
   function ensureCss() {
@@ -205,8 +229,8 @@
     sheet.appendChild(pay);
 
     /* done + failed panels */
-    var done = el('div', 'kp-panel kp-center', SVG_TICK + '<h3>Payment received</h3><p></p>'); done.hidden = true; done.setAttribute('role', 'status');
-    done.querySelector('p').textContent = '₹' + rupees(payPaise) + ' paid. Finishing up…';
+    var done = el('div', 'kp-panel kp-ok'); done.hidden = true; done.setAttribute('role', 'status');
+    var outcome = null; // 'paid' | 'pending' once the success animation has started
     var fail = el('div', 'kp-panel kp-center', SVG_WARN + '<h3></h3><p></p><button class="kp-btn" type="button">Close</button>'); fail.hidden = true;
     sheet.append(done, fail);
     overlay.appendChild(sheet);
@@ -225,6 +249,7 @@
     // mode: 'paid' (auto-confirmed), 'pending' (UTR accepted, awaiting admin check), or anything else (closed by buyer)
     function close(mode) {
       if (!open) return; var me = open; open = null; cleanup();
+      if (outcome && mode !== 'paid' && mode !== 'pending') mode = outcome; // X pressed mid-animation: the payment already succeeded
       overlay.classList.add('is-out');
       setTimeout(function () {
         overlay.remove();
@@ -241,11 +266,30 @@
       fail.querySelector('button').textContent = 'Try again';
       swap(fail); fail.querySelector('button').focus();
     }
-    function paid() {
-      if (finished) return; cleanup();
+    // Success screen (~3.7s): tick draws in a ring → becomes the logo → word rises → message.
+    // kind 'paid' = auto-confirmed · 'pending' = UTR accepted, our team verifies and emails.
+    function showDone(kind) {
+      if (finished || outcome) return;
+      outcome = kind; cleanup();
+      var pend = kind === 'pending';
+      done.classList.toggle('is-pending', pend);
+      done.textContent = '';
+      var slot = el('div', 'kp-slot');
+      slot.innerHTML = '<svg class="kp-mc" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="42" pathLength="1"/><path pathLength="1" d="' + (pend ? 'M50 28v24l14 9' : 'M30 52l14 14 27-30') + '"/></svg>';
+      var logo = el('img', 'kp-lg'); logo.alt = ''; logo.decoding = 'async'; logo.src = LOGO;
+      logo.addEventListener('error', function () { var t = el('span', 'kp-lg kp-lgtxt'); t.textContent = 'KFS'; if (logo.parentNode) logo.parentNode.replaceChild(t, logo); });
+      slot.appendChild(logo);
+      var word = el('div', 'kp-word'); word.setAttribute('aria-hidden', 'true');
+      (pend ? 'Noted' : 'Paid').split('').forEach(function (ch, i) { var s = el('i'); s.style.setProperty('--i', i); s.textContent = ch; word.appendChild(s); });
+      var msg = el('div', 'kp-msg'), h = el('h3'), p = el('p');
+      h.textContent = pend ? 'Reference received' : 'Payment received';
+      p.textContent = pend ? 'We’ll verify your payment and email you once it’s confirmed.' : '₹' + rupees(payPaise) + ' confirmed. You’re all set.';
+      msg.append(h, p);
+      done.append(slot, word, el('i', 'kp-ul'), msg);
       swap(done);
-      timers.push(setTimeout(function () { close('paid'); }, DONE_HOLD_MS));
+      timers.push(setTimeout(function () { close(kind); }, DONE_HOLD_MS));
     }
+    function paid() { showDone('paid'); }
     function applyStatus(s) {
       if (s === 'paid') return paid();
       if (s === 'expired') return expired();
@@ -285,7 +329,7 @@
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf() },
         body: JSON.stringify({ utr: utrIn.value })
       }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
-        .then(function (res) { if (res.ok) { if (finished) return; close('pending'); } else { utrErr.textContent = res.j.error || 'Could not submit that reference.'; utrBtn.disabled = false; } })
+        .then(function (res) { if (res.ok) { if (finished) return; showDone('pending'); } else { utrErr.textContent = res.j.error || 'Could not submit that reference.'; utrBtn.disabled = false; } })
         .catch(function () { utrErr.textContent = 'Network error — try again.'; utrBtn.disabled = false; });
     });
 
