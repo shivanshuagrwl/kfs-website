@@ -4068,6 +4068,11 @@ function openEventModal(ev=null) {
   if (waCheckEl) waCheckEl.checked = !!(ev && ev.whatsapp_group_link);
   if (waLinkEl) waLinkEl.value = ev?.whatsapp_group_link || '';
   toggleEventWhatsappField();
+  const extCheckEl = document.getElementById('event-use-external-form');
+  const extUrlEl = document.getElementById('event-external-form-url');
+  if (extCheckEl) extCheckEl.checked = !!(ev && ev.external_form_url);
+  if (extUrlEl) extUrlEl.value = ev?.external_form_url || '';
+  toggleEventExternalFormField();
   document.getElementById('event-upcoming').value = isComingSoon(ev) ? 'soon' : (ev?.is_upcoming ? 'true':'false');
   document.getElementById('event-cover').value='';
   const _evCoverM = document.getElementById('event-cover-mobile'); if (_evCoverM) _evCoverM.value='';
@@ -4079,6 +4084,26 @@ function toggleEventWhatsappField() {
   const cb = document.getElementById('event-show-whatsapp');
   const wrap = document.getElementById('event-whatsapp-link-wrap');
   if (wrap) wrap.style.display = (cb && cb.checked) ? 'block' : 'none';
+}
+function toggleEventExternalFormField() {
+  const cb = document.getElementById('event-use-external-form');
+  const wrap = document.getElementById('event-external-form-wrap');
+  if (wrap) wrap.style.display = (cb && cb.checked) ? 'block' : 'none';
+}
+// Only ever navigate to plain https:// links (blocks javascript:, data:, etc.)
+function safeExternalFormUrl(u) {
+  try {
+    const url = new URL(String(u || '').trim());
+    return url.protocol === 'https:' ? url.href : '';
+  } catch (_) { return ''; }
+}
+// Opens an event's external form (Google/Microsoft Forms etc.) in a new tab.
+// Returns true if the event uses one, so callers can skip the built-in form.
+function openExternalEventForm(ev) {
+  const href = safeExternalFormUrl(ev && ev.external_form_url);
+  if (!href) return false;
+  window.open(href, '_blank', 'noopener,noreferrer');
+  return true;
 }
 // Recap + Gallery both only make sense once the event is marked Past.
 // Runs on modal open AND every time the Status dropdown changes.
@@ -4127,6 +4152,15 @@ async function saveEvent() {
   const waChecked = document.getElementById('event-show-whatsapp')?.checked;
   const waLinkInput = document.getElementById('event-whatsapp-link');
   fd.append('whatsapp_group_link', (waChecked && waLinkInput) ? waLinkInput.value.trim() : '');
+  const extChecked = document.getElementById('event-use-external-form')?.checked;
+  const extUrlInput = document.getElementById('event-external-form-url');
+  const extUrl = (extChecked && extUrlInput) ? extUrlInput.value.trim() : '';
+  if (extChecked && !safeExternalFormUrl(extUrl)) {
+    alert('Please enter a valid external form link starting with https://');
+    if (btn) { btn.disabled = false; btn.textContent = 'Save Event'; }
+    return;
+  }
+  fd.append('external_form_url', extUrl);
   const _st = document.getElementById('event-upcoming').value;   // 'true' | 'soon' | 'false'
   fd.append('is_upcoming', _st === 'false' ? 'false' : 'true');
   fd.append('is_coming_soon', _st === 'soon' ? 'true' : 'false');
@@ -5625,6 +5659,7 @@ async function checkRoute() {
           if (ev) {
             // Give the events page a moment to finish its own navigation/render first.
             setTimeout(() => {
+              if (openExternalEventForm(ev)) return;
               openEventForm(ev.id, ev.title, ev.event_date || '', ev.event_time || '', ev.location || '', ev.location_link || '', ev.whatsapp_group_link || '');
             }, 500);
             return;
@@ -10076,6 +10111,7 @@ function openEventFormById(eventId) {
   const e = (window._eventRegistry || {})[eventId];
   if (!e) return;
   if (isComingSoon(e)) { openComingSoon(eventId); return; }  // registration isn't open yet
+  if (openExternalEventForm(e)) return;                       // external form (Google/Microsoft Forms…)
   openEventForm(e.id, e.title, e.event_date || '', e.event_time || '', e.location || '', e.location_link || '', e.whatsapp_group_link || '');
 }
 function shareEventById(eventId) {
