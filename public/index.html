@@ -6961,6 +6961,17 @@ KFS — KIIT Film Society"></textarea>
       <label>WhatsApp Group Link <span style="font-weight:400;color:var(--grey);font-size:12px">(shown on the success screen and as a button in the ticket email)</span></label>
       <input type="url" id="event-whatsapp-link" placeholder="https://chat.whatsapp.com/...">
     </div>
+    <div class="form-group">
+      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:400">
+        <input type="checkbox" id="event-use-external-form" onchange="toggleEventExternalFormField()" style="width:auto">
+        <span>Use an external form (Google Forms, Microsoft Forms, Typeform…) instead of the built-in registration form?</span>
+      </label>
+    </div>
+    <div class="form-group" id="event-external-form-wrap" style="display:none">
+      <label>External Form Link <span style="font-weight:400;color:var(--grey);font-size:12px">(the Register button will open this link in a new tab)</span></label>
+      <input type="url" id="event-external-form-url" placeholder="https://forms.gle/...  or  https://forms.office.com/...">
+      <p style="font-size:12px;color:var(--grey);margin:6px 0 0;line-height:1.5">Must start with <strong style="color:var(--white)">https://</strong>. While this is on, the built-in form, payments, tickets and QR check-in are not used for this event. Untick to go back to the built-in form.</p>
+    </div>
     <div class="form-group"><label>Cover Image — Desktop</label><input type="file" id="event-cover" accept="image/*" style="border:none;padding:0;background:transparent"><p style="font-size:12px;color:var(--grey);margin:6px 0 0;line-height:1.5">Shown on computers and tablets. Aspect ratio <strong style="color:var(--white)">3:2</strong> (landscape), e.g. 1500 × 1000 px.</p></div>
     <div class="form-group"><label>Cover Image — Mobile <span style="font-weight:400;color:var(--grey);font-size:12px">(optional)</span></label><input type="file" id="event-cover-mobile" accept="image/*" style="border:none;padding:0;background:transparent"><p style="font-size:12px;color:var(--grey);margin:6px 0 0;line-height:1.5">Shown on phones and narrow screens (under 640px). Aspect ratio <strong style="color:var(--white)">16:9</strong> (landscape), e.g. 1600 × 900 px. Leave empty to use the desktop image on phones too.</p></div>
     <div class="form-group">
