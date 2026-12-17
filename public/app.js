@@ -960,12 +960,13 @@ function renderTimelineNode(e) {
 
   const coverHtml = kfsEventCoverPicture(e, 'et-cover', 640);
 
-  const actionRow = soon
+  const actionRow = (soon && !e.soon_registration_open)
     ? `<div class="et-action-row"><button class="event-soon-btn" onclick="event.stopPropagation();openComingSoon('${e.id}',event)">Get ready →<\/button><\/div>`
     : e.is_upcoming
     ? `<div class="et-action-row">
+        ${soon ? `<button class="event-soon-btn" onclick="event.stopPropagation();openComingSoon('${e.id}',event)">Get ready →<\/button>` : ''}
         <button class="event-register-btn" onclick="event.stopPropagation();openEventFormById('${e.id}')">Register →<\/button>
-        <button class="event-edit-reg-btn" title="Edit Registration" onclick="event.stopPropagation();openEditRegModal('${e.id}','${(e.title||'').replace(/'/g,"\\'")}')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="M15 5l4 4"/><\/svg><\/button>
+        ${e.external_form_url ? '' : `<button class="event-edit-reg-btn" title="Edit Registration" onclick="event.stopPropagation();openEditRegModal('${e.id}','${(e.title||'').replace(/'/g,"\\'")}')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="M15 5l4 4"/><\/svg><\/button>`}
         <button class="event-share-btn" onclick="event.stopPropagation();shareEventById('${e.id}')">Share<\/button>
       <\/div>`
     : `<div class="et-action-row">
@@ -1079,8 +1080,8 @@ function renderEventItem(e, full=false) {
     ${imgCol}
     <div class="event-action-row">
       ${soon ? `<button class="event-soon-btn" onclick="event.stopPropagation();openComingSoon('${e.id}',event)">Get ready →<\/button>` : ''}
-      ${(e.is_upcoming && !soon) ? `<button class="event-register-btn" onclick="openEventFormById('${e.id}')">Register →<\/button>` : ''}
-      ${(e.is_upcoming && !soon) ? `<button class="event-edit-reg-btn" title="Edit Registration" aria-label="Edit Registration" onclick="openEditRegModal('${e.id}','${(e.title||'').replace(/'/g,"\\'")}')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="M15 5l4 4"/><\/svg><\/button>` : ''}
+      ${canRegisterNow(e) ? `<button class="event-register-btn" onclick="openEventFormById('${e.id}')">Register →<\/button>` : ''}
+      ${(canRegisterNow(e) && !e.external_form_url) ? `<button class="event-edit-reg-btn" title="Edit Registration" aria-label="Edit Registration" onclick="openEditRegModal('${e.id}','${(e.title||'').replace(/'/g,"\\'")}')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="M15 5l4 4"/><\/svg><\/button>` : ''}
       ${soon ? '' : shareHtml}
     <\/div>
     ${hasLoc ? `<div class="event-location">${e.location||''}<br><span class="event-time-display">${soon ? '' : fmtTime(e.event_time||'')}<\/span><\/div>` : ''}
@@ -4073,6 +4074,8 @@ function openEventModal(ev=null) {
   if (extCheckEl) extCheckEl.checked = !!(ev && ev.external_form_url);
   if (extUrlEl) extUrlEl.value = ev?.external_form_url || '';
   toggleEventExternalFormField();
+  const soonRegEl = document.getElementById('event-soon-reg-open');
+  if (soonRegEl) soonRegEl.checked = !!(ev && ev.soon_registration_open);
   document.getElementById('event-upcoming').value = isComingSoon(ev) ? 'soon' : (ev?.is_upcoming ? 'true':'false');
   document.getElementById('event-cover').value='';
   const _evCoverM = document.getElementById('event-cover-mobile'); if (_evCoverM) _evCoverM.value='';
@@ -4111,6 +4114,8 @@ function toggleEventPastFields() {
   const isPast = document.getElementById('event-upcoming').value === 'false';
   const soonHint = document.getElementById('event-soon-hint');
   if (soonHint) soonHint.style.display = document.getElementById('event-upcoming').value === 'soon' ? 'block' : 'none';
+  const soonRegWrap = document.getElementById('event-soon-reg-wrap');
+  if (soonRegWrap) soonRegWrap.style.display = document.getElementById('event-upcoming').value === 'soon' ? 'block' : 'none';
   const ev = window._eventModalCurrent;
   const recapWrap = document.getElementById('event-recap-wrap');
   if (recapWrap) recapWrap.style.display = isPast ? 'block' : 'none';
@@ -4164,6 +4169,7 @@ async function saveEvent() {
   const _st = document.getElementById('event-upcoming').value;   // 'true' | 'soon' | 'false'
   fd.append('is_upcoming', _st === 'false' ? 'false' : 'true');
   fd.append('is_coming_soon', _st === 'soon' ? 'true' : 'false');
+  fd.append('soon_registration_open', (_st === 'soon' && document.getElementById('event-soon-reg-open')?.checked) ? 'true' : 'false');
   fd.append('recap', document.getElementById('event-recap').value);
   const cover = document.getElementById('event-cover').files[0];
   if (cover) fd.append('cover', cover);
@@ -10110,7 +10116,7 @@ let _rfPaymentInfo = null; // razorpay order/payment/signature, once paid — ca
 function openEventFormById(eventId) {
   const e = (window._eventRegistry || {})[eventId];
   if (!e) return;
-  if (isComingSoon(e)) { openComingSoon(eventId); return; }  // registration isn't open yet
+  if (isComingSoon(e) && !e.soon_registration_open) { openComingSoon(eventId); return; }  // registration isn't open yet
   if (openExternalEventForm(e)) return;                       // external form (Google/Microsoft Forms…)
   openEventForm(e.id, e.title, e.event_date || '', e.event_time || '', e.location || '', e.location_link || '', e.whatsapp_group_link || '');
 }
@@ -20135,6 +20141,8 @@ document.addEventListener('click', async (e) => {
 // An event marked "Coming Soon" is upcoming but has no confirmed date/time:
 // no countdown, no Register, and clicking it opens the cinematic teaser.
 function isComingSoon(e) { return !!(e && e.is_upcoming && e.is_coming_soon); }
+// Coming Soon events can optionally keep their Register button (admin checkbox).
+function canRegisterNow(e) { return !!(e && e.is_upcoming && (!e.is_coming_soon || e.soon_registration_open)); }
 function eventStatusTag(e) {
   if (isComingSoon(e)) return '<span class="tag soon">Coming Soon</span>';
   return `<span class="tag ${e.is_upcoming ? 'upcoming' : ''}">${e.is_upcoming ? 'Upcoming' : 'Past'}</span>`;
