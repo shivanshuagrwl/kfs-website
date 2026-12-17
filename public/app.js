@@ -964,7 +964,6 @@ function renderTimelineNode(e) {
     ? `<div class="et-action-row"><button class="event-soon-btn" onclick="event.stopPropagation();openComingSoon('${e.id}',event)">Get ready →<\/button><\/div>`
     : e.is_upcoming
     ? `<div class="et-action-row">
-        ${soon ? `<button class="event-soon-btn" onclick="event.stopPropagation();openComingSoon('${e.id}',event)">Get ready →<\/button>` : ''}
         <button class="event-register-btn" onclick="event.stopPropagation();openEventFormById('${e.id}')">Register →<\/button>
         ${e.external_form_url ? '' : `<button class="event-edit-reg-btn" title="Edit Registration" onclick="event.stopPropagation();openEditRegModal('${e.id}','${(e.title||'').replace(/'/g,"\\'")}')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="M15 5l4 4"/><\/svg><\/button>`}
         <button class="event-share-btn" onclick="event.stopPropagation();shareEventById('${e.id}')">Share<\/button>
@@ -1079,7 +1078,7 @@ function renderEventItem(e, full=false) {
     <\/div>
     ${imgCol}
     <div class="event-action-row">
-      ${soon ? `<button class="event-soon-btn" onclick="event.stopPropagation();openComingSoon('${e.id}',event)">Get ready →<\/button>` : ''}
+      ${(soon && !e.soon_registration_open) ? `<button class="event-soon-btn" onclick="event.stopPropagation();openComingSoon('${e.id}',event)">Get ready →<\/button>` : ''}
       ${canRegisterNow(e) ? `<button class="event-register-btn" onclick="openEventFormById('${e.id}')">Register →<\/button>` : ''}
       ${(canRegisterNow(e) && !e.external_form_url) ? `<button class="event-edit-reg-btn" title="Edit Registration" aria-label="Edit Registration" onclick="openEditRegModal('${e.id}','${(e.title||'').replace(/'/g,"\\'")}')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="M15 5l4 4"/><\/svg><\/button>` : ''}
       ${soon ? '' : shareHtml}
