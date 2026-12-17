@@ -6518,6 +6518,22 @@ const eventSoonColumnMissing = (err) =>
   !!err && (err.code === "42703" || err.code === "PGRST204" || /is_coming_soon/i.test(String(err.message || "")));
 const eventSoonDateRequired = (err, isSoon) => isSoon && !!err && err.code === "23502";
 
+// Optional external registration form (Google Forms, Microsoft Forms, ...).
+// Needs: ALTER TABLE events ADD COLUMN IF NOT EXISTS external_form_url TEXT;
+const EVENT_EXTFORM_HINT =
+  "External form links need a one-time database update. Run: ALTER TABLE events ADD COLUMN IF NOT EXISTS external_form_url TEXT; in Supabase, then save again.";
+const extFormColumnMissing = (err) =>
+  !!err && /external_form_url/i.test(String(err.message || ""));
+// Returns "" when empty, null when invalid, otherwise a clean https:// URL.
+const cleanExternalFormUrl = (raw) => {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  try {
+    const u = new URL(s);
+    return u.protocol === "https:" && s.length <= 2000 ? u.href : null;
+  } catch (_) { return null; }
+};
+
 app.get("/api/events", async (req, res) => {
   cacheFor(res, 60);
   const data = await memCache("events:list", 120, async () => {
@@ -6547,7 +6563,10 @@ app.post(
       is_upcoming,
       is_coming_soon,
       recap,
+      external_form_url,
     } = req.body;
+    const extFormUrl = cleanExternalFormUrl(external_form_url);
+    if (extFormUrl === null) return res.status(400).json({ error: "External form link must be a valid https:// URL." });
     const coverUrl = await uploadImage(req.files?.cover?.[0], "events");
     const coverMobileUrl = await uploadImage(req.files?.cover_mobile?.[0], "events");
     const isSoon = is_coming_soon === "true";
@@ -6565,7 +6584,9 @@ app.post(
       is_coming_soon: isSoon,
       recap: recap || null,
     };
+    if (extFormUrl) row.external_form_url = extFormUrl; // only sent when used, so old DBs keep working
     let { data, error } = await supabase.from("events").insert([row]).select().single();
+    if (extFormColumnMissing(error)) return res.status(409).json({ error: EVENT_EXTFORM_HINT });
     if (eventSoonColumnMissing(error)) {
       if (isSoon) return res.status(409).json({ error: EVENT_SOON_HINT });
       delete row.is_coming_soon; // column not migrated yet: keep normal events working
@@ -6595,7 +6616,10 @@ app.put(
       is_upcoming,
       is_coming_soon,
       recap,
+      external_form_url,
     } = req.body;
+    const extFormUrl = cleanExternalFormUrl(external_form_url);
+    if (extFormUrl === null) return res.status(400).json({ error: "External form link must be a valid https:// URL." });
     const isSoon = is_coming_soon === "true";
     const updates = {
       title,
@@ -6609,10 +6633,16 @@ app.put(
       is_coming_soon: isSoon,
       recap: recap || null,
     };
+    if (external_form_url !== undefined) updates.external_form_url = extFormUrl || null; // "" clears it
     if (req.files?.cover?.[0]) updates.cover_image = await uploadImage(req.files.cover[0], "events");
     if (req.files?.cover_mobile?.[0]) updates.cover_image_mobile = await uploadImage(req.files.cover_mobile[0], "events");
     const runUpdate = () => supabase.from("events").update(updates).eq("id", req.params.id).select().single();
     let { data, error } = await runUpdate();
+    if (extFormColumnMissing(error)) {
+      if (extFormUrl) return res.status(409).json({ error: EVENT_EXTFORM_HINT });
+      delete updates.external_form_url; // nothing to store and column not migrated yet
+      ({ data, error } = await runUpdate());
+    }
     if (eventSoonColumnMissing(error)) {
       if (isSoon) return res.status(409).json({ error: EVENT_SOON_HINT });
       delete updates.is_coming_soon;
