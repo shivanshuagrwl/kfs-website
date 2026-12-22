@@ -53,7 +53,7 @@ async function mail(p,m){const k=process.env.BREVO_KEY,from=process.env.MAIL_FRO
   body:JSON.stringify({sender:{name:m.name,email:from},to:[{email:to}],subject:(p.test?'[TEST] ':'')+'Payment receipt - '+m.name,htmlContent:'<h2>Payment received ✓</h2><table cellpadding="6">'+rows.map(x=>`<tr><td><b>${e(x[0])}</b></td><td>${e(x[1])}</td></tr>`).join('')+'</table><p>Thank you!</p>'})})}catch{}}
 const mine=(p,m)=>p&&p.mid===m.id;
 const pub=(p,full)=>({mode:p.test?'test':'live',confirm_mode:p.mode||'both',meta:full?p.meta:undefined,id:p.id,merchant:db.merchants[p.mid].name,amount:p.amount,pay_amount:p.pay_amount||p.amount,note:p.note,order_id:p.order_id,status:p.status,utr:p.utr,exp:p.exp,ui_exp:p.ui_exp,paid_at:p.paid_at,
- upi_link:`upi://pay?pa=${encodeURIComponent(db.merchants[p.mid].upi)}&pn=${encodeURIComponent(db.merchants[p.mid].name)}&am=${(p.pay_amount||p.amount).toFixed(2)}&cu=INR&tn=${encodeURIComponent(p.note||p.order_id||'Payment')}&tr=${p.id}`,
+ upi_link:`upi://pay?pa=${encodeURIComponent(db.merchants[p.mid].upi)}&pn=${encodeURIComponent(db.merchants[p.mid].name)}&am=${(p.pay_amount||p.amount).toFixed(2)}&cu=INR&tn=${encodeURIComponent(p.note||p.order_id||'Payment')}`,
  return_url:p.status==='paid'?p.return_url:undefined});
 const handler=async(req,res)=>{
  const u=new URL(req.url,'http://x'),P=u.pathname,ip=req.ip||req.socket.remoteAddress;
