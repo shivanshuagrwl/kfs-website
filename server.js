@@ -16786,12 +16786,19 @@ async function handleDue(kind, action, req, res) {
 
     if (action === "due") {
       if (!process.env.DUE_UPI_ID) return res.status(503).json({ error: "Set the DUE_UPI_ID environment variable first" });
-      if (c.row.payment_status === "pending" || c.row.amount_paise > 0 || due?.status === "paid")
+      // A pending payment that never arrived can be moved to "due" (standalone forms only)
+      const unverified = kind === "form" && c.row.payment_status === "pending";
+      if ((!unverified && (c.row.payment_status === "pending" || c.row.amount_paise > 0)) || due?.status === "paid")
         return res.status(409).json({ error: "This response already has a payment" });
       const amountPaise = Math.round(Number(req.body?.amount) * 100);
       if (!(amountPaise >= 100 && amountPaise <= 10000000)) return res.status(400).json({ error: "Enter a valid amount" });
       const { error } = await supabase.from("payment_dues").upsert({ response_id: id, kind, parent_id: String(req.params.id), amount_paise: amountPaise, status: "due" });
       if (error) return res.status(500).json({ error: "Could not save" });
+      if (unverified) {
+        const { error: clearErr } = await supabase.from(c.table).update({ payment_status: null, amount_paise: null,
+          razorpay_order_id: null, razorpay_payment_id: null, razorpay_signature: null, payment_verified_at: null }).eq("id", c.row.id);
+        if (clearErr) return res.status(500).json({ error: "Could not move this entry to due" });
+      }
       await sendDueBill({ email: c.email, name: c.name, title: c.title, amountPaise, ref });
     } else {
       if (due?.status !== "due") return res.status(409).json({ error: "Nothing is due on this response" });
