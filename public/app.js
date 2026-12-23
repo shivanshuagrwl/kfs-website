@@ -9608,6 +9608,12 @@ async function openResponseViewer() {
       questions = clientFlattenAllQuestions(form.questions);
     }
 
+    const dues = {};
+    try {
+      const d = await fetch(_dueBase() + '/dues', { headers: { 'Authorization': 'Bearer ' + token } });
+      if (d.ok) (await d.json()).forEach(x => { dues[x.response_id] = x; });
+    } catch (e) {}
+
     countEl.textContent = responses.length + ' response' + (responses.length !== 1 ? 's' : '');
 
     if (!responses.length) {
@@ -9655,6 +9661,7 @@ async function openResponseViewer() {
             ${paidBadge}
             ${editBadge}
             <button class="btn-sm" style="padding:2px 8px;font-size:10.5px" onclick="resendResponse('${r.id}', this)">Edit email / Resend</button>
+            ${dueControls(r, dues[String(r.id)])}
             <div class="fb-rv-time">${time}</div>
           </div>
         </div>
@@ -9700,6 +9707,33 @@ async function resendResponse(responseId, btn) {
       : 'Sent to ' + res.email + (res.receipt ? ' with payment receipt' : ''), 'success');
     openResponseViewer();
   } finally { btn.disabled = false; }
+}
+
+function _dueBase() {
+  return _fbMode === 'standalone' ? '/api/admin/forms/' + _fbFormId : '/api/admin/events/' + _fbEventId + '/form';
+}
+function dueControls(r, due) {
+  if (r.payment_status === 'pending' || r.amount_paise > 0) return '';
+  const b = 'class="btn-sm" style="padding:2px 8px;font-size:10.5px"';
+  if (!due || due.status !== 'due') return `<button ${b} onclick="markDue('${r.id}', '', this)">Yet to pay</button>`;
+  return `<span style="color:#f0b429;font-size:10.5px;font-weight:700">DUE ₹${due.amount_paise / 100}</span>
+    <button ${b} onclick="markPaid('${r.id}', this)">Mark paid</button>
+    <button ${b} onclick="markDue('${r.id}', ${due.amount_paise / 100}, this)">Resend due bill</button>`;
+}
+async function markDue(id, current, btn) {
+  const amount = prompt('Amount due in ₹ (a bill with a payment QR will be emailed):', current);
+  if (!amount) return;
+  btn.disabled = true;
+  const res = await apiFetch(_dueBase() + '/responses/' + id + '/due', 'POST', { amount });
+  if (res && typeof showToast === 'function') showToast('Due bill sent', 'success');
+  openResponseViewer();
+}
+async function markPaid(id, btn) {
+  if (!confirm('Have you seen this money in your bank? A PAID receipt will be emailed.')) return;
+  btn.disabled = true;
+  const res = await apiFetch(_dueBase() + '/responses/' + id + '/paid', 'POST', {});
+  if (res && typeof showToast === 'function') showToast('Marked paid, receipt sent', 'success');
+  openResponseViewer();
 }
 
 // Clears a response's one-time edit lock so the registrant can submit the
