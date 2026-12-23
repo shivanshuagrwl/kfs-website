@@ -14511,6 +14511,7 @@ function generateInvoiceNo(type) {
 async function generateReceiptPdf({
   type, displayName, displayEmail, cause, billInvoiceNo,
   typeLabel, amountRs, paymentId, orderId, dtStr,
+  due = null, // { qr, vpa } renders a PAYMENT DUE bill in the same design
 }) {
   // Pre-fetch logo before opening the PDF stream (5s timeout)
   const LOGO_URL = "https://kiitfilmsociety.in/images/kfs-logo.png";
@@ -14581,7 +14582,7 @@ async function generateReceiptPdf({
 
     // Header title
     doc.fillColor("#e8e8e8").fontSize(14).font("Helvetica")
-      .text("KIIT Film Society  —  Payment Receipt", ML + logoSize + 14, 26);
+      .text(due ? "KIIT Film Society  —  Payment Due" : "KIIT Film Society  —  Payment Receipt", ML + logoSize + 14, 26);
 
     let y = 90;
 
@@ -14634,12 +14635,17 @@ async function generateReceiptPdf({
     y += 12;
 
     // Details table
-    const rows = [
+    const rows = due ? [
+      ["Pay to (UPI ID)", due.vpa],
+      ["Payment note",    orderId],
+      ["Date & Time",     dtStr],
+      ["Status",          "DUE"],
+    ] : [
       ["Payment ID",    paymentId || "—"],
       ["Order ID",      orderId   || "—"],
       ["Date & Time",   dtStr],
       ["Method",        String(orderId || "").startsWith("kfs_") ? "KFS Pay (UPI)" : "Razorpay (UPI / Card / Net Banking)"],
-      ["Status",        "PAID ✓"],
+      ["Status",        "PAID"],
     ];
     const rowH = 28;
     rows.forEach(([label, val], i) => {
@@ -14652,7 +14658,7 @@ async function generateReceiptPdf({
         .text(label, ML + 12, rowY + 9);
 
       const isStatus = label === "Status";
-      doc.fillColor(isStatus ? "#4ade80" : "#e0e0e0")
+      doc.fillColor(isStatus ? (due ? "#f0b429" : "#4ade80") : "#e0e0e0")
         .fontSize(isStatus ? 10 : 10)
         .font(isStatus ? "Helvetica-Bold" : "Helvetica")
         .text(val, ML, rowY + 9, { width: CW - 12, align: "right" });
@@ -14663,16 +14669,25 @@ async function generateReceiptPdf({
     // ── Total amount bar ──────────────────────────────────────────────────────
     doc.rect(ML, y, CW, 48).fill("#1a1a1a");
     doc.fillColor("#e8e8e8").fontSize(11).font("Helvetica-Bold")
-      .text("TOTAL AMOUNT PAID", ML + 16, y + 16);
+      .text(due ? "TOTAL AMOUNT DUE" : "TOTAL AMOUNT PAID", ML + 16, y + 16);
     doc.fillColor("#ffffff").fontSize(22).font("Helvetica-Bold")
       .text(`Rs. ${amountRs}`, ML, y + 12, { width: CW - 16, align: "right" });
 
     y += 68;
 
+    if (due) {
+      const size = 150, x = (W - size) / 2;
+      doc.rect(x - 8, y - 4, size + 16, size + 16).fill("#ffffff");
+      doc.image(due.qr, x, y + 4, { width: size });
+      doc.fillColor("#e8e8e8").fontSize(10).font("Helvetica-Bold")
+        .text("Scan with any UPI app to pay", 0, y + size + 20, { align: "center", width: W });
+      y += size + 46;
+    }
+
     // ── Footer ────────────────────────────────────────────────────────────────
     doc.rect(0, y, W, 1).fill("#191919");
     doc.fillColor("#3a3a3a").fontSize(8).font("Helvetica")
-      .text("Computer-generated receipt — no signature required.", 0, y + 12, { align: "center", width: W });
+      .text(due ? "This is not a receipt. A receipt follows once payment is confirmed." : "Computer-generated receipt — no signature required.", 0, y + 12, { align: "center", width: W });
     doc.fillColor("#444444").fontSize(9)
       .text("kiitfilmsociety.in  ·  filmsocietykiit@gmail.com  ·  KIIT University, Bhubaneswar", 0, y + 26, { align: "center", width: W });
     doc.fillColor("#888888").fontSize(8).font("Helvetica")
@@ -16745,19 +16760,10 @@ async function sendDueBill({ email, name, title, amountPaise, ref, payee }) {
   const amount = (amountPaise / 100).toFixed(2);
   const link = `upi://pay?pa=${encodeURIComponent(vpa).replace("%40", "@")}&pn=${encodeURIComponent(payee.name)}&am=${amount}&cu=INR&tn=${ref}`;
   const qr = await QRCode.toBuffer(link, { width: 400, margin: 3 });
-  const PDFDocument = require("pdfkit");
-  const pdf = await new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ size: "A4", margin: 50 });
-    const parts = [];
-    doc.on("data", (c) => parts.push(c)).on("end", () => resolve(Buffer.concat(parts))).on("error", reject);
-    doc.fontSize(20).text("KIIT Film Society");
-    doc.moveDown().fontSize(26).fillColor("#c0392b").text("PAYMENT DUE");
-    doc.moveDown().fontSize(12).fillColor("#000000")
-      .text(`Bill no: ${ref}`).text(`Name: ${name || "-"}`).text(`Email: ${email}`).text(`For: ${title}`)
-      .text(`Amount due: Rs. ${amount}`).text(`Pay to UPI ID: ${vpa}`);
-    doc.moveDown().text("Scan with any UPI app to pay:");
-    doc.image(qr, { width: 220 });
-    doc.end();
+  const pdf = await generateReceiptPdf({
+    type: "REGISTRATION", typeLabel: "REGISTRATION", displayName: name || "-", displayEmail: email, cause: title,
+    billInvoiceNo: ref, amountRs: amount, orderId: ref, due: { qr, vpa },
+    dtStr: new Date().toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: true, timeZone: "Asia/Kolkata" }) + " IST",
   });
   const { data: rows } = await supabase.from("settings").select("key,value").in("key", ["brevo_api_key", "smtp_from_name"]);
   const s = Object.fromEntries((rows || []).map((r) => [r.key, r.value]));
