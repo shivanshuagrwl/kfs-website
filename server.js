@@ -16618,6 +16618,101 @@ app.post("/api/admin/events/:eventId/registrations/:regId/resend", authMiddlewar
   }
 });
 
+// ── ADMIN: Correct the email on a form response and resend confirmation + receipt ──
+async function resendFormResponse(kind, req, res) {
+  const isEvent = kind === "event";
+  const table = isEvent ? "form_responses" : "standalone_form_responses";
+  const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  const norm = (v) => String(v || "").trim().toLowerCase();
+  try {
+    const { data: row } = await supabase.from(table).select("*")
+      .eq("id", req.params.responseId).eq(isEvent ? "event_id" : "form_id", req.params.id).maybeSingle();
+    if (!row) return res.status(404).json({ error: "Response not found" });
+    const { data: form } = await supabase.from(isEvent ? "event_forms" : "standalone_forms")
+      .select("*").eq("id", row.form_id).maybeSingle();
+    if (!form) return res.status(404).json({ error: "Form not found" });
+    const answers = JSON.parse(row.answers || "{}");
+    const { sections, targetEmailQuestionId } = parseFormSchema(form.questions);
+    const { questions } = computeSectionPath(sections, answers);
+    const current = pickTargetEmail(questions, answers, targetEmailQuestionId);
+    if (req.body?.email === undefined) return res.json({ current: current || "" });
+
+    const email = norm(req.body.email);
+    if (!EMAIL_RE.test(email)) return res.status(400).json({ error: "Invalid email address" });
+    const { data: key } = await supabase.from("settings").select("value").eq("key", "brevo_api_key").maybeSingle();
+    if (!key?.value) return res.status(503).json({ error: "Brevo API key is not configured" });
+    const changed = email !== norm(current);
+
+    let event = null, reg = null;
+    if (isEvent) {
+      ({ data: event } = await supabase.from("events")
+        .select("id,title,event_date,location,location_link,whatsapp_group_link").eq("id", row.event_id).maybeSingle());
+      if (form.issues_ticket !== false && row.payment_status !== "pending") {
+        ({ data: reg } = await supabase.from("event_registrations").select("*")
+          .eq("event_id", row.event_id).eq("email", norm(current)).maybeSingle());
+        if (reg && changed) {
+          const { data: dup } = await supabase.from("event_registrations").select("id")
+            .eq("event_id", row.event_id).eq("email", email).limit(1);
+          if (dup?.length) return res.status(409).json({ error: "This email already has a ticket for this event." });
+        }
+      }
+    }
+
+    if (changed) {
+      let found = false;
+      for (const k of Object.keys(answers)) {
+        if (current && typeof answers[k] === "string" && norm(answers[k]) === norm(current)) { answers[k] = email; found = true; }
+      }
+      if (!found) {
+        const q = questions.find((x) => x.id === targetEmailQuestionId) || questions.find((x) => x.type === "email");
+        if (!q) return res.status(400).json({ error: "This form has no email question" });
+        answers[q.id] = email;
+      }
+      const { error } = await supabase.from(table).update({ answers: JSON.stringify(answers) }).eq("id", row.id);
+      if (error) return res.status(500).json({ error: "Could not update the email" });
+      if (reg) {
+        // New QR, so the ticket sent to the wrong address stops working
+        const token = reg.checked_in ? reg.qr_token : crypto.randomUUID();
+        const { error: regErr } = await supabase.from("event_registrations").update({ email, qr_token: token }).eq("id", reg.id);
+        if (regErr) return res.status(500).json({ error: "Response updated, but the ticket was not" });
+        reg = { ...reg, email, qr_token: token };
+      }
+      logActivity(req.admin.id, req.admin.name, "update", table, `${current || "-"} -> ${email}`).catch(() => {});
+      if (global.__ksLive) global.__ksLive.notify(isEvent ? "event" : "form", req.params.id);
+    }
+
+    // An unverified payment gets its mail and receipt when an admin verifies it
+    if (row.payment_status === "pending") return res.json({ success: true, email, pending: true });
+
+    const nameQ = questions.find((q) => ["text", "textarea"].includes(q.type) && /\bname\b/i.test(q.label || ""));
+    const toName = nameQ ? String(answers[nameQ.id] || "").trim() : null;
+    const title = (isEvent ? event?.title : form.title) || "";
+    if (reg) {
+      const qrDataUrl = await QRCode.toDataURL(String(reg.qr_token).toLowerCase(), { width: 400, margin: 3, errorCorrectionLevel: "M" });
+      await sendTicketEmail({ event, reg: { ...reg, email }, qrDataUrl });
+    } else {
+      await sendConfirmationEmail({ toEmail: email, toName, eventTitle: title, eventDate: event?.event_date || null, eventVenue: event?.location || null, eventId: event?.id || null });
+    }
+
+    let receipt = false;
+    if (row.amount_paise > 0 && row.razorpay_payment_id) {
+      const bill = await sendPaymentBill({
+        type: "REGISTRATION", recipientEmail: email, recipientName: toName, cause: title || "Form Submission",
+        amountPaise: row.amount_paise, paymentId: row.razorpay_payment_id, orderId: row.razorpay_order_id,
+        paymentDateTime: row.payment_verified_at,
+      });
+      if (!bill?.success) return res.status(502).json({ error: "Confirmation sent, but the payment receipt failed. Try again." });
+      receipt = true;
+    }
+    res.json({ success: true, email, receipt });
+  } catch (e) {
+    console.error("[resend-response]", e.message);
+    res.status(502).json({ error: "Sending failed. Check the response and try again." });
+  }
+}
+app.post("/api/admin/events/:id/form/responses/:responseId/resend", requireSection("events"), (req, res) => resendFormResponse("event", req, res));
+app.post("/api/admin/forms/:id/responses/:responseId/resend", requireSection("forms"), (req, res) => resendFormResponse("form", req, res));
+
 // ── ADMIN: Get registration stats for an event (for event list view) ──────────
 // Counts event_registrations first; if 0, falls back to form_responses count
 // (form_responses stores submitted answers in the `answers` column as JSON string).
