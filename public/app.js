@@ -9654,6 +9654,7 @@ async function openResponseViewer() {
             ${pendingActions}
             ${paidBadge}
             ${editBadge}
+            <button class="btn-sm" style="padding:2px 8px;font-size:10.5px" onclick="resendResponse('${r.id}', this)">Edit email / Resend</button>
             <div class="fb-rv-time">${time}</div>
           </div>
         </div>
@@ -9681,6 +9682,24 @@ async function kfsPendingAct(orderId, action, btn) {
     alert(e.message);
     if (btn) { btn.disabled = false; btn.textContent = label; }
   }
+}
+
+async function resendResponse(responseId, btn) {
+  const url = (_fbMode === 'standalone' ? '/api/admin/forms/' + _fbFormId : '/api/admin/events/' + _fbEventId + '/form')
+    + '/responses/' + responseId + '/resend';
+  btn.disabled = true;
+  try {
+    const info = await apiFetch(url, 'POST', {}); // returns the address on file
+    if (!info) return;
+    const email = prompt('Send to (correct the email if it is wrong):', info.current);
+    if (!email || !email.trim()) return;
+    const res = await apiFetch(url, 'POST', { email: email.trim() });
+    if (!res) return;
+    if (typeof showToast === 'function') showToast(res.pending
+      ? 'Email saved. Mail and receipt will go when you verify the payment.'
+      : 'Sent to ' + res.email + (res.receipt ? ' with payment receipt' : ''), 'success');
+    openResponseViewer();
+  } finally { btn.disabled = false; }
 }
 
 // Clears a response's one-time edit lock so the registrant can submit the
