@@ -9713,8 +9713,11 @@ function _dueBase() {
   return _fbMode === 'standalone' ? '/api/admin/forms/' + _fbFormId : '/api/admin/events/' + _fbEventId + '/form';
 }
 function dueControls(r, due) {
-  if (r.payment_status === 'pending' || r.amount_paise > 0) return '';
   const b = 'class="btn-sm" style="padding:2px 8px;font-size:10.5px"';
+  if (r.payment_status === 'pending') {
+    return _fbMode === 'standalone' ? `<button ${b} onclick="markDue('${r.id}', ${r.amount_paise / 100}, this)">Yet to pay</button>` : '';
+  }
+  if (r.amount_paise > 0) return '';
   if (!due || due.status !== 'due') return `<button ${b} onclick="markDue('${r.id}', '', this)">Yet to pay</button>`;
   return `<span style="color:#f0b429;font-size:10.5px;font-weight:700">DUE ₹${due.amount_paise / 100}</span>
     <button ${b} onclick="markPaid('${r.id}', this)">Mark paid</button>
