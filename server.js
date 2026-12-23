@@ -16713,6 +16713,116 @@ async function resendFormResponse(kind, req, res) {
 app.post("/api/admin/events/:id/form/responses/:responseId/resend", requireSection("events"), (req, res) => resendFormResponse("event", req, res));
 app.post("/api/admin/forms/:id/responses/:responseId/resend", requireSection("forms"), (req, res) => resendFormResponse("form", req, res));
 
+// ── ADMIN: "Yet to pay" bills. Env var DUE_UPI_ID is the UPI ID that receives them ──
+async function dueContext(kind, req) {
+  const isEvent = kind === "event";
+  const table = isEvent ? "form_responses" : "standalone_form_responses";
+  const { data: row } = await supabase.from(table).select("*")
+    .eq("id", req.params.responseId).eq(isEvent ? "event_id" : "form_id", req.params.id).maybeSingle();
+  if (!row) return null;
+  const { data: form } = await supabase.from(isEvent ? "event_forms" : "standalone_forms")
+    .select("*").eq("id", row.form_id).maybeSingle();
+  if (!form) return null;
+  let title = form.title;
+  if (isEvent) title = (await supabase.from("events").select("title").eq("id", row.event_id).maybeSingle()).data?.title;
+  const answers = JSON.parse(row.answers || "{}");
+  const { sections, targetEmailQuestionId } = parseFormSchema(form.questions);
+  const { questions } = computeSectionPath(sections, answers);
+  const nameQ = questions.find((q) => ["text", "textarea"].includes(q.type) && /\bname\b/i.test(q.label || ""));
+  return { table, row, title: title || "Registration",
+    email: pickTargetEmail(questions, answers, targetEmailQuestionId),
+    name: nameQ ? String(answers[nameQ.id] || "").trim() : "" };
+}
+
+async function sendDueBill({ email, name, title, amountPaise, ref }) {
+  const vpa = process.env.DUE_UPI_ID;
+  const amount = (amountPaise / 100).toFixed(2);
+  const link = `upi://pay?pa=${encodeURIComponent(vpa).replace("%40", "@")}&pn=${encodeURIComponent("KIIT Film Society")}&am=${amount}&cu=INR&tn=${ref}`;
+  const qr = await QRCode.toBuffer(link, { width: 400, margin: 3 });
+  const PDFDocument = require("pdfkit");
+  const pdf = await new Promise((resolve, reject) => {
+    const doc = new PDFDocument({ size: "A4", margin: 50 });
+    const parts = [];
+    doc.on("data", (c) => parts.push(c)).on("end", () => resolve(Buffer.concat(parts))).on("error", reject);
+    doc.fontSize(20).text("KIIT Film Society");
+    doc.moveDown().fontSize(26).fillColor("#c0392b").text("PAYMENT DUE");
+    doc.moveDown().fontSize(12).fillColor("#000000")
+      .text(`Bill no: ${ref}`).text(`Name: ${name || "-"}`).text(`Email: ${email}`).text(`For: ${title}`)
+      .text(`Amount due: Rs. ${amount}`).text(`Pay to UPI ID: ${vpa}`);
+    doc.moveDown().text("Scan with any UPI app to pay:");
+    doc.image(qr, { width: 220 });
+    doc.end();
+  });
+  const { data: rows } = await supabase.from("settings").select("key,value").in("key", ["brevo_api_key", "smtp_from_name"]);
+  const s = Object.fromEntries((rows || []).map((r) => [r.key, r.value]));
+  const apiKey = s.brevo_api_key || process.env.BREVO_API_KEY;
+  if (!apiKey) throw new Error("Brevo API key not configured");
+  const r = await fetch("https://api.brevo.com/v3/smtp/email", {
+    method: "POST",
+    headers: { "api-key": apiKey, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      sender: { name: s.smtp_from_name || "KFS — KIIT Film Society", email: process.env.BREVO_SENDER_EMAIL || "noreply@kiitfilmsociety.in" },
+      to: [{ email }],
+      subject: `Payment due: Rs. ${amount} for ${title}`,
+      textContent: `Hi ${name || "there"},\n\nYour registration for ${title} is confirmed. Payment of Rs. ${amount} is DUE.\n\nScan the attached QR, or pay to UPI ID ${vpa} (note: ${ref}). After paying, send us your UTR number. You will get a receipt once we confirm it.\n\nKFS — KIIT Film Society`,
+      attachment: [
+        { name: `KFS-Due-${ref}.pdf`, content: pdf.toString("base64") },
+        { name: "payment-qr.png", content: qr.toString("base64") },
+      ],
+    }),
+  });
+  if (!r.ok) throw new Error("Brevo " + r.status);
+}
+
+async function handleDue(kind, action, req, res) {
+  try {
+    const c = await dueContext(kind, req);
+    if (!c) return res.status(404).json({ error: "Response not found" });
+    if (!c.email) return res.status(400).json({ error: "No email on this response" });
+    const id = String(c.row.id);
+    const ref = "KFS-" + id.replace(/-/g, "").slice(-10);
+    const { data: due, error: readErr } = await supabase.from("payment_dues").select("*").eq("response_id", id).maybeSingle();
+    if (readErr) return res.status(500).json({ error: "Run payment_dues.sql in Supabase first" });
+
+    if (action === "due") {
+      if (!process.env.DUE_UPI_ID) return res.status(503).json({ error: "Set the DUE_UPI_ID environment variable first" });
+      if (c.row.payment_status === "pending" || c.row.amount_paise > 0 || due?.status === "paid")
+        return res.status(409).json({ error: "This response already has a payment" });
+      const amountPaise = Math.round(Number(req.body?.amount) * 100);
+      if (!(amountPaise >= 100 && amountPaise <= 10000000)) return res.status(400).json({ error: "Enter a valid amount" });
+      const { error } = await supabase.from("payment_dues").upsert({ response_id: id, kind, parent_id: String(req.params.id), amount_paise: amountPaise, status: "due" });
+      if (error) return res.status(500).json({ error: "Could not save" });
+      await sendDueBill({ email: c.email, name: c.name, title: c.title, amountPaise, ref });
+    } else {
+      if (due?.status !== "due") return res.status(409).json({ error: "Nothing is due on this response" });
+      const now = new Date().toISOString();
+      const paid = { payment_status: "paid", amount_paise: due.amount_paise, razorpay_order_id: "due_" + id,
+        razorpay_payment_id: "manual_" + ref, razorpay_signature: "manual", payment_verified_at: now };
+      const { error } = await supabase.from(c.table).update(paid).eq("id", c.row.id);
+      if (error) return res.status(500).json({ error: "Could not mark as paid" });
+      await supabase.from("payment_dues").update({ status: "paid", paid_at: now }).eq("response_id", id);
+      const bill = await sendPaymentBill({ type: "REGISTRATION", recipientEmail: c.email, recipientName: c.name, cause: c.title,
+        amountPaise: due.amount_paise, paymentId: paid.razorpay_payment_id, orderId: paid.razorpay_order_id, paymentDateTime: now });
+      if (!bill?.success) return res.status(502).json({ error: "Marked paid, but the receipt failed. Use Edit email / Resend." });
+    }
+    logActivity(req.admin.id, req.admin.name, "update", "payment_dues", `${action}: ${c.email}`).catch(() => {});
+    res.json({ success: true });
+  } catch (e) {
+    console.error("[payment-due]", e.message);
+    res.status(502).json({ error: "Saved, but the email may not have been sent. Try again." });
+  }
+}
+for (const [kind, base, section] of [["event", "/api/admin/events/:id/form", "events"], ["form", "/api/admin/forms/:id", "forms"]]) {
+  app.get(base + "/dues", requireSection(section), async (req, res) => {
+    const { data, error } = await supabase.from("payment_dues").select("response_id,amount_paise,status")
+      .eq("kind", kind).eq("parent_id", String(req.params.id));
+    res.json(error ? [] : data);
+  });
+  for (const action of ["due", "paid"]) {
+    app.post(base + "/responses/:responseId/" + action, requireSection(section), (req, res) => handleDue(kind, action, req, res));
+  }
+}
+
 // ── ADMIN: Get registration stats for an event (for event list view) ──────────
 // Counts event_registrations first; if 0, falls back to form_responses count
 // (form_responses stores submitted answers in the `answers` column as JSON string).
