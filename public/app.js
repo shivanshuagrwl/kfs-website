@@ -16413,6 +16413,7 @@ function renderModalRegs(list) {
           : `<div style="font-size:11px;color:var(--grey)">${r.created_at ? new Date(r.created_at).toLocaleDateString('en-IN', { day:'numeric', month:'short' }) : ''}</div>`
         }
         <button class="btn-sm danger" style="margin-top:4px;font-size:10px;padding:3px 8px" onclick="deleteRegFromModal(${r.id})">Remove</button>
+        ${r._source ? '' : `<button class="btn-sm" style="margin-top:4px;font-size:10px;padding:3px 8px" onclick="resendTicket(_regEventId, _regsList, '${r.id}', () => renderModalRegs(_regsList))">Edit email / Resend</button>`}
       </div>
     </div>
   `).join('');
@@ -16427,6 +16428,18 @@ async function deleteRegFromModal(id) {
   _regsList = _regsList.filter(r => r.id !== id);
   updateRegStats();
   renderModalRegs(_regsList);
+}
+
+async function resendTicket(eventId, list, id, rerender) {
+  const reg = list.find(r => String(r.id) === String(id));
+  if (!reg) return;
+  const email = prompt(`Send ticket for ${reg.name} to (correct the email if it is wrong):`, reg.email || '');
+  if (!email || !email.trim()) return;
+  const res = await apiFetch(`/api/admin/events/${eventId}/registrations/${id}/resend`, 'POST', { email: email.trim() });
+  if (res === null) return; // apiFetch already showed the error
+  reg.email = res.email;
+  if (typeof showToast === 'function') showToast('Ticket sent to ' + res.email, 'success');
+  rerender();
 }
 
 async function downloadRegsExport(eventId) {
@@ -16522,6 +16535,7 @@ function renderScanDataSection() {
               ${r.checked_in ? ('\u2713 ' + (r.checked_in_at ? new Date(r.checked_in_at).toLocaleTimeString('en-IN', { hour:'2-digit', minute:'2-digit' }) : 'Present')) : (r.created_at ? new Date(r.created_at).toLocaleDateString('en-IN', { day:'numeric', month:'short' }) : 'Pending')}
             </div>
             <button class="btn-sm danger" style="margin-top:5px;font-size:10px;padding:3px 8px" onclick="deleteScanSectionReg(${r.id})">Remove</button>
+        ${r._source ? '' : `<button class="btn-sm" style="margin-top:4px;font-size:10px;padding:3px 8px" onclick="resendTicket(_scanSectionEventId, _scanSectionRegs, '${r.id}', () => renderScanDataSection())">Edit email / Resend</button>`}
           </div>
         </div>
       `).join('') : '<div style="text-align:center;padding:24px;color:var(--grey);font-size:13px">No matches</div>'}
