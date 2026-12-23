@@ -16575,6 +16575,49 @@ app.delete("/api/admin/events/:eventId/registrations/:regId", authMiddleware, as
   res.json({ success: true });
 });
 
+// ── ADMIN: Correct a registrant's email and/or resend their ticket ────────────
+app.post("/api/admin/events/:eventId/registrations/:regId/resend", authMiddleware, async (req, res) => {
+  const { eventId, regId } = req.params;
+  const email = String(req.body?.email || "").toLowerCase().trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: "Invalid email address" });
+  try {
+    const { data: reg } = await supabase.from("event_registrations").select("*")
+      .eq("id", regId).eq("event_id", eventId).maybeSingle();
+    if (!reg) return res.status(404).json({ error: "Registration not found" });
+    const { data: event } = await supabase.from("events")
+      .select("id,title,event_date,location,location_link,whatsapp_group_link")
+      .eq("id", eventId).maybeSingle();
+    if (!event) return res.status(404).json({ error: "Event not found" });
+    const { data: key } = await supabase.from("settings").select("value").eq("key", "brevo_api_key").maybeSingle();
+    if (!key?.value) return res.status(503).json({ error: "Brevo API key is not configured" });
+
+    const changed = email !== String(reg.email || "").toLowerCase().trim();
+    let token = reg.qr_token;
+    if (changed) {
+      const { data: dup } = await supabase.from("event_registrations").select("id")
+        .eq("event_id", eventId).eq("email", email).limit(1);
+      if (dup?.length) return res.status(409).json({ error: "This email is already registered for this event." });
+      // New QR, so the ticket sent to the wrong address stops working
+      if (!reg.checked_in) token = crypto.randomUUID();
+      const { error } = await supabase.from("event_registrations").update({ email, qr_token: token }).eq("id", reg.id);
+      if (error) return res.status(500).json({ error: "Could not update the email" });
+      logActivity(req.admin.id, req.admin.name, "update", "event_registration", `${reg.name}: ${reg.email} -> ${email}`).catch(() => {});
+      if (global.__ksLive) global.__ksLive.notify("event", event.id);
+    }
+    const qrDataUrl = await QRCode.toDataURL(String(token).toLowerCase(), { width: 400, margin: 3, errorCorrectionLevel: "M" });
+    try {
+      await sendTicketEmail({ event, reg: { ...reg, email, qr_token: token }, qrDataUrl });
+    } catch (e) {
+      console.error("[resend-ticket]", e.message);
+      return res.status(502).json({ error: (changed ? "Email was updated, but " : "") + "sending failed. Try again." });
+    }
+    res.json({ success: true, email });
+  } catch (e) {
+    console.error("[resend-ticket]", e.message);
+    res.status(500).json({ error: "Could not resend the ticket" });
+  }
+});
+
 // ── ADMIN: Get registration stats for an event (for event list view) ──────────
 // Counts event_registrations first; if 0, falls back to form_responses count
 // (form_responses stores submitted answers in the `answers` column as JSON string).
