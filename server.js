@@ -16713,7 +16713,13 @@ async function resendFormResponse(kind, req, res) {
 app.post("/api/admin/events/:id/form/responses/:responseId/resend", requireSection("events"), (req, res) => resendFormResponse("event", req, res));
 app.post("/api/admin/forms/:id/responses/:responseId/resend", requireSection("forms"), (req, res) => resendFormResponse("form", req, res));
 
-// ── ADMIN: "Yet to pay" bills. Env var DUE_UPI_ID is the UPI ID that receives them ──
+// ── ADMIN: "Yet to pay" bills. Paid to the UPI ID saved in KFS Pay ──
+async function duePayee() {
+  const cfg = await getPaymentConfig();
+  if (!cfg.kfspay.ready) return null;
+  const m = await kfsRequest(cfg, "GET", "/api/settings").catch(() => null);
+  return m?.upi ? { vpa: m.upi, name: m.name || "KIIT Film Society" } : null;
+}
 async function dueContext(kind, req) {
   const isEvent = kind === "event";
   const table = isEvent ? "form_responses" : "standalone_form_responses";
@@ -16734,10 +16740,10 @@ async function dueContext(kind, req) {
     name: nameQ ? String(answers[nameQ.id] || "").trim() : "" };
 }
 
-async function sendDueBill({ email, name, title, amountPaise, ref }) {
-  const vpa = process.env.DUE_UPI_ID;
+async function sendDueBill({ email, name, title, amountPaise, ref, payee }) {
+  const vpa = payee.vpa;
   const amount = (amountPaise / 100).toFixed(2);
-  const link = `upi://pay?pa=${encodeURIComponent(vpa).replace("%40", "@")}&pn=${encodeURIComponent("KIIT Film Society")}&am=${amount}&cu=INR&tn=${ref}`;
+  const link = `upi://pay?pa=${encodeURIComponent(vpa).replace("%40", "@")}&pn=${encodeURIComponent(payee.name)}&am=${amount}&cu=INR&tn=${ref}`;
   const qr = await QRCode.toBuffer(link, { width: 400, margin: 3 });
   const PDFDocument = require("pdfkit");
   const pdf = await new Promise((resolve, reject) => {
@@ -16785,7 +16791,8 @@ async function handleDue(kind, action, req, res) {
     if (readErr) return res.status(500).json({ error: "Run payment_dues.sql in Supabase first" });
 
     if (action === "due") {
-      if (!process.env.DUE_UPI_ID) return res.status(503).json({ error: "Set the DUE_UPI_ID environment variable first" });
+      const payee = await duePayee();
+      if (!payee) return res.status(503).json({ error: "Could not get the UPI ID from KFS Pay. Check Admin > Site Settings > Payment Gateway" });
       // A pending payment that never arrived can be moved to "due" (standalone forms only)
       const unverified = kind === "form" && c.row.payment_status === "pending";
       if ((!unverified && (c.row.payment_status === "pending" || c.row.amount_paise > 0)) || due?.status === "paid")
@@ -16799,7 +16806,7 @@ async function handleDue(kind, action, req, res) {
           razorpay_order_id: null, razorpay_payment_id: null, razorpay_signature: null, payment_verified_at: null }).eq("id", c.row.id);
         if (clearErr) return res.status(500).json({ error: "Could not move this entry to due" });
       }
-      await sendDueBill({ email: c.email, name: c.name, title: c.title, amountPaise, ref });
+      await sendDueBill({ email: c.email, name: c.name, title: c.title, amountPaise, ref, payee });
     } else {
       if (due?.status !== "due") return res.status(409).json({ error: "Nothing is due on this response" });
       const now = new Date().toISOString();
