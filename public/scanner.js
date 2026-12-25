@@ -391,7 +391,15 @@ async function loadEvents() {
 
 // ── TAB SWITCHING ─────────────────────────────────────────────────────────────
 function switchTab(tab) {
-  ['scan', 'data'].forEach(t => {
+  if (tab === 'dlv') {
+    if (_scanner && _scanning) {
+      _scanner.stop().catch(() => {}); _scanner = null; _scanning = false;
+      document.getElementById('start-scan-btn').style.display = 'flex';
+      document.getElementById('qr-reader-wrap').style.display = 'none';
+    }
+    dlvInit();
+  } else dlvStop();
+  ['scan', 'dlv', 'data'].forEach(t => {
     document.getElementById(`tab-${t}`).classList.toggle('visible', t === tab);
     document.getElementById(`tab-btn-${t}`).classList.toggle('active', t === tab);
   });
@@ -1161,4 +1169,74 @@ async function manualCheckIn(id, btn) {
   err('manual', 'confirm failed:', status, data?.error);
   toast(data?.error || 'Could not mark present — try again');
   if (btn) { btn.disabled = false; btn.textContent = 'Mark present'; }
+}
+
+// ── MERCH / ITEM DELIVERY ─────────────────────────────────────────────────────
+let _dlv = null, _dlvCam = null, _dlvBusy = false, _dlvLast = '';
+const dlvEl = id => document.getElementById(id);
+
+async function dlvInit() {
+  const sel = dlvEl('dlv-form');
+  if (sel.options.length) return dlvLoad();
+  const r = await api('GET', '/api/admin/forms');
+  if (!r.ok) return toast(r.data.error || 'Could not load forms');
+  sel.innerHTML = '<option value="">— Select form —</option>' + r.data.map(f => `<option value="${esc(f.id)}">${esc(f.title)}</option>`).join('');
+}
+
+async function dlvLoad() {
+  const id = dlvEl('dlv-form').value;
+  if (!id) { _dlv = null; return dlvRender(); }
+  const r = await api('GET', '/api/admin/delivery/' + id);
+  if (!r.ok) return toast(r.data.error || 'Could not load');
+  _dlv = { id, rows: r.data.rows };
+  dlvRender();
+}
+
+const dlvInfo = r => r.info.map(([l, v]) => `<div>${esc(l)}: <b>${esc(v)}</b></div>`).join('');
+
+function dlvRender() {
+  const q = dlvEl('dlv-q').value.trim().toLowerCase();
+  const rows = _dlv ? _dlv.rows : [];
+  dlvEl('dlv-count').textContent = _dlv ? `${rows.filter(r => r.delivered).length} of ${rows.length} delivered` : '';
+  dlvEl('dlv-list').innerHTML = rows
+    .filter(r => (r.name + ' ' + r.info.map(i => i[1]).join(' ')).toLowerCase().includes(q))
+    .map(r => `<div style="border-bottom:1px solid #333;padding:10px 0"><b>${esc(r.name)}</b>${dlvInfo(r)}
+      <button class="btn ${r.delivered ? 'btn-ghost' : 'btn-green'}" onclick="dlvMark('${esc(r.key)}', ${!r.delivered})">${r.delivered ? 'Undo delivery' : 'Mark delivered'}</button></div>`).join('');
+}
+
+async function dlvMark(key, on, formId = _dlv && _dlv.id) {
+  if (!on && !confirm('Undo this delivery?')) return;
+  const r = await api('POST', `/api/admin/delivery/${formId}/mark`, { key, delivered: on });
+  if (!r.ok) { playError(); return toast(r.data.error || 'Could not save'); }
+  const { row, already } = r.data;
+  if (on) already ? playError() : playSuccess();
+  const head = already ? 'Already delivered' : on ? 'Delivered' : 'Delivery undone';
+  dlvEl('dlv-result').innerHTML = `<div style="border:3px solid ${already ? '#e0a100' : '#2ea043'};border-radius:10px;padding:14px;margin:10px 0">
+    <div>${head}${already && row.at ? ` on ${esc(new Date(row.at).toLocaleString('en-IN'))} by ${esc(row.by)}` : ''}</div>
+    <h2>${esc(row.name)}</h2>${dlvInfo(row)}</div>`;
+  if (dlvEl('dlv-form').value !== formId) dlvEl('dlv-form').value = formId;
+  await dlvLoad();
+}
+
+async function dlvCamera() {
+  if (_dlvCam) return dlvStop();
+  ensureAudioCtx();
+  _dlvCam = new Html5Qrcode('dlv-reader');
+  try {
+    await _dlvCam.start({ facingMode: 'environment' }, { fps: 12, qrbox: 230 }, async text => {
+      if (_dlvBusy || text === _dlvLast) return;
+      const [tag, formId, key] = String(text).trim().split(':');
+      _dlvBusy = true; _dlvLast = text;
+      if (tag === 'KFSD' && formId && key) await dlvMark(key, true, formId);
+      else { playError(); toast('Not a delivery QR'); }
+      setTimeout(() => { _dlvBusy = false; }, 2000);
+    }, () => {});
+    dlvEl('dlv-cam').textContent = 'Stop camera';
+  } catch (e) { _dlvCam = null; toast('Camera not accessible'); }
+}
+
+function dlvStop() {
+  if (_dlvCam) _dlvCam.stop().catch(() => {});
+  _dlvCam = null; _dlvLast = '';
+  dlvEl('dlv-cam').textContent = 'Scan QR';
 }
