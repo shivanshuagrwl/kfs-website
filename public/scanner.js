@@ -335,6 +335,7 @@ async function doLogout() {
   } catch {}
   if (_scanner) { try { await _scanner.stop(); } catch {} _scanner = null; }
   _scanning = false;
+  dlvStop();
   document.getElementById('app').style.display = 'none';
   document.getElementById('login-screen').style.display = 'flex';
   document.getElementById('l-pass').value = '';
@@ -391,18 +392,11 @@ async function loadEvents() {
 
 // ── TAB SWITCHING ─────────────────────────────────────────────────────────────
 function switchTab(tab) {
-  if (tab === 'dlv') {
-    if (_scanner && _scanning) {
-      _scanner.stop().catch(() => {}); _scanner = null; _scanning = false;
-      document.getElementById('start-scan-btn').style.display = 'flex';
-      document.getElementById('qr-reader-wrap').style.display = 'none';
-    }
-    dlvInit();
-  } else dlvStop();
-  ['scan', 'dlv', 'data'].forEach(t => {
+  ['scan', 'data', 'delivery'].forEach(t => {
     document.getElementById(`tab-${t}`).classList.toggle('visible', t === tab);
     document.getElementById(`tab-btn-${t}`).classList.toggle('active', t === tab);
   });
+  if (tab === 'delivery') { dlvEnter(); } else { dlvStop(); }
   if (tab === 'data') {
     const scanEv = document.getElementById('event-select').value;
     const dataEl = document.getElementById('data-event-select');
@@ -1171,72 +1165,108 @@ async function manualCheckIn(id, btn) {
   if (btn) { btn.disabled = false; btn.textContent = 'Mark present'; }
 }
 
-// ── MERCH / ITEM DELIVERY ─────────────────────────────────────────────────────
-let _dlv = null, _dlvCam = null, _dlvBusy = false, _dlvLast = '';
-const dlvEl = id => document.getElementById(id);
 
-async function dlvInit() {
-  const sel = dlvEl('dlv-form');
-  if (sel.options.length) return dlvLoad();
-  const r = await api('GET', '/api/admin/forms');
-  if (!r.ok) return toast(r.data.error || 'Could not load forms');
-  sel.innerHTML = '<option value="">— Select form —</option>' + r.data.map(f => `<option value="${esc(f.id)}">${esc(f.title)}</option>`).join('');
+// ── DELIVERY TAB ──────────────────────────────────────────────────────────────
+let _dlvItems = [], _dlvCam = null, _dlvBusy = false, _dlvLast = '', _dlvLastAt = 0;
+const dlvId = () => document.getElementById('dlv-form').value;
+
+async function dlvEnter() {
+  // Only one camera can run at a time: release the ticket scanner.
+  if (_scanner) {
+    try { await _scanner.stop(); _scanner.clear(); } catch {}
+    _scanner = null; _scanning = false;
+    document.getElementById('start-scan-btn').style.display = 'flex';
+    document.getElementById('qr-reader-wrap').style.display = 'none';
+  }
+  const sel = document.getElementById('dlv-form'), keep = sel.value;
+  const { ok, data } = await api('GET', '/api/admin/delivery/forms');
+  if (!ok) { toast(data?.error || 'Could not load forms (needs Forms permission)'); return; }
+  sel.innerHTML = '<option value="">— Select form —</option>' + data.map(f => `<option value="${esc(f.id)}">${esc(f.title)}</option>`).join('');
+  sel.value = keep;
+  if (sel.value) dlvLoadForm();
 }
 
-async function dlvLoad() {
-  const id = dlvEl('dlv-form').value;
-  if (!id) { _dlv = null; return dlvRender(); }
-  const r = await api('GET', '/api/admin/delivery/' + id);
-  if (!r.ok) return toast(r.data.error || 'Could not load');
-  _dlv = { id, rows: r.data.rows };
+async function dlvLoadForm() {
+  const id = dlvId();
+  _dlvItems = []; _dlvLast = '';
+  document.getElementById('dlv-result').innerHTML = '';
+  dlvRender();
+  if (!id) return;
+  const { ok, data } = await api('GET', `/api/admin/delivery/${id}`);
+  if (id !== dlvId()) return;
+  if (!ok) { toast(data?.error || 'Could not load entries'); return; }
+  _dlvItems = data.items;
   dlvRender();
 }
 
-const dlvInfo = r => r.info.map(([l, v]) => `<div>${esc(l)}: <b>${esc(v)}</b></div>`).join('');
+function dlvCard(i, heading) {
+  const color = heading === 'Delivered ✓' ? '#34c759' : heading ? '#ff9500' : 'transparent';
+  return `<div style="border:2px solid ${color};border-radius:12px;padding:12px;margin:10px 0">
+    ${heading ? `<strong style="color:${color}">${heading}</strong>` : ''}
+    <div style="font-size:18px;font-weight:700">${esc(i.name)}</div>
+    ${i.fields.map(f => `<div>${esc(f.label)}: <b>${esc(f.value)}</b></div>`).join('')}
+    ${i.delivered ? `<div style="font-size:12px;opacity:.7">${esc(i.at)} · ${esc(i.by)}</div>` : ''}
+    <button class="btn ${i.delivered ? 'btn-ghost' : 'btn-green'}" data-key="${esc(i.key)}" onclick="${i.delivered ? 'dlvUndo' : 'dlvMarkKey'}(this.dataset.key)">${i.delivered ? 'Undo delivery' : 'Mark delivered'}</button>
+  </div>`;
+}
 
 function dlvRender() {
-  const q = dlvEl('dlv-q').value.trim().toLowerCase();
-  const rows = _dlv ? _dlv.rows : [];
-  dlvEl('dlv-count').textContent = _dlv ? `${rows.filter(r => r.delivered).length} of ${rows.length} delivered` : '';
-  dlvEl('dlv-list').innerHTML = rows
-    .filter(r => (r.name + ' ' + r.info.map(i => i[1]).join(' ')).toLowerCase().includes(q))
-    .map(r => `<div style="border-bottom:1px solid #333;padding:10px 0"><b>${esc(r.name)}</b>${dlvInfo(r)}
-      <button class="btn ${r.delivered ? 'btn-ghost' : 'btn-green'}" onclick="dlvMark('${esc(r.key)}', ${!r.delivered})">${r.delivered ? 'Undo delivery' : 'Mark delivered'}</button></div>`).join('');
+  const q = document.getElementById('dlv-search').value.trim().toLowerCase();
+  const hits = _dlvItems.filter(i => [i.name, ...i.fields.map(f => f.value)].join(' ').toLowerCase().includes(q));
+  const done = _dlvItems.filter(i => i.delivered).length;
+  document.getElementById('dlv-list').innerHTML = !_dlvItems.length ? '' :
+    `<div style="margin-top:8px">${done} of ${_dlvItems.length} delivered</div>` + (q ? hits.slice(0, 20).map(i => dlvCard(i)).join('') : '');
 }
 
-async function dlvMark(key, on, formId = _dlv && _dlv.id) {
-  if (!on && !confirm('Undo this delivery?')) return;
-  const r = await api('POST', `/api/admin/delivery/${formId}/mark`, { key, delivered: on });
-  if (!r.ok) { playError(); return toast(r.data.error || 'Could not save'); }
-  const { row, already } = r.data;
-  if (on) already ? playError() : playSuccess();
-  const head = already ? 'Already delivered' : on ? 'Delivered' : 'Delivery undone';
-  dlvEl('dlv-result').innerHTML = `<div style="border:3px solid ${already ? '#e0a100' : '#2ea043'};border-radius:10px;padding:14px;margin:10px 0">
-    <div>${head}${already && row.at ? ` on ${esc(new Date(row.at).toLocaleString('en-IN'))} by ${esc(row.by)}` : ''}</div>
-    <h2>${esc(row.name)}</h2>${dlvInfo(row)}</div>`;
-  if (dlvEl('dlv-form').value !== formId) dlvEl('dlv-form').value = formId;
-  await dlvLoad();
+async function dlvSend(action, body) {
+  const id = dlvId();
+  if (!id) { toast('Select a form first'); return; }
+  if (_dlvBusy) return;
+  _dlvBusy = true;
+  const { ok, data } = await api('POST', `/api/admin/delivery/${id}/${action}`, body);
+  _dlvBusy = false;
+  if (!ok) {
+    _dlvLast = '';
+    playError();
+    document.getElementById('dlv-result').innerHTML = `<div style="color:#ff3b30;padding:12px">${esc(data?.error || 'Request failed, try again')}</div>`;
+    return;
+  }
+  const at = _dlvItems.findIndex(i => i.key === data.item.key);
+  if (at >= 0) _dlvItems[at] = data.item;
+  if (data.status === 'delivered') { playSuccess(); vibrateDevice(100); }
+  if (data.status === 'already') { playError(); vibrateDevice([100, 50, 100]); }
+  const heading = { delivered: 'Delivered ✓', already: 'Already delivered', undone: 'Delivery undone' }[data.status];
+  document.getElementById('dlv-result').innerHTML = dlvCard(data.item, heading);
+  dlvRender();
+}
+const dlvMarkKey = key => dlvSend('mark', { key });
+const dlvUndo = key => { if (confirm('Undo this delivery?')) dlvSend('undo', { key }); };
+
+function dlvScanned(code) {
+  // The camera reads the same label many times a second.
+  if (_dlvBusy || (code === _dlvLast && Date.now() - _dlvLastAt < 4000)) { if (code === _dlvLast) _dlvLastAt = Date.now(); return; }
+  _dlvLast = code; _dlvLastAt = Date.now();
+  dlvSend('mark', { code });
 }
 
-async function dlvCamera() {
+async function dlvStop() {
+  const cam = _dlvCam;
+  _dlvCam = null;
+  document.getElementById('dlv-cam-btn').textContent = 'Start camera';
+  if (cam) { try { await cam.stop(); cam.clear(); } catch {} }
+}
+
+async function dlvToggleCamera() {
   if (_dlvCam) return dlvStop();
+  if (!dlvId()) { toast('Select a form first'); return; }
   ensureAudioCtx();
   _dlvCam = new Html5Qrcode('dlv-reader');
   try {
-    await _dlvCam.start({ facingMode: 'environment' }, { fps: 12, qrbox: 230 }, async text => {
-      if (_dlvBusy || text === _dlvLast) return;
-      const [tag, formId, key] = String(text).trim().split(':');
-      _dlvBusy = true; _dlvLast = text;
-      if (tag === 'KFSD' && formId && key) await dlvMark(key, true, formId);
-      else { playError(); toast('Not a delivery QR'); }
-      setTimeout(() => { _dlvBusy = false; }, 2000);
-    }, () => {});
-    dlvEl('dlv-cam').textContent = 'Stop camera';
-  } catch (e) { _dlvCam = null; toast('Camera not accessible'); }
-}
-
-function dlvStop() {
-  if (_dlvCam) _dlvCam.stop().catch(() => {});
-  _dlvCam = null; _dlvLast = '';
-  dlvEl('dlv-cam').textContent = 'Scan QR';
+    await _dlvCam.start({ facingMode: 'environment' }, { fps: 12, qrbox: { width: 220, height: 220 } }, dlvScanned, () => {});
+    document.getElementById('dlv-cam-btn').textContent = 'Stop camera';
+    acquireWakeLock();
+  } catch {
+    _dlvCam = null;
+    toast('Camera not accessible — check permissions');
+  }
 }
