@@ -1172,7 +1172,6 @@ body.flash-red   { animation: flashR 0.5s ease forwards; }
       </svg>
       Scan
     </button>
-    <button class="tab-item" id="tab-btn-dlv" onclick="switchTab('dlv')">Delivery</button>
     <button class="tab-item" id="tab-btn-data" onclick="switchTab('data')">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
         stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1268,16 +1267,6 @@ body.flash-red   { animation: flashR 0.5s ease forwards; }
   </div>
 
   <!-- ── DATA TAB ──────────────────────────────────────────────────────────── -->
-  <div id="tab-dlv" class="tab-content" style="padding:12px">
-    <div class="select-wrap"><select id="dlv-form" onchange="dlvLoad()"></select></div>
-    <button class="btn btn-primary" id="dlv-cam" onclick="dlvCamera()">Scan QR</button>
-    <div id="dlv-reader"></div>
-    <div id="dlv-result"></div>
-    <input id="dlv-q" type="search" placeholder="Search name, size…" oninput="dlvRender()" style="width:100%;padding:12px;margin:10px 0;font-size:16px">
-    <div id="dlv-count"></div>
-    <div id="dlv-list"></div>
-  </div>
-
   <div id="tab-data" class="tab-content">
 
     <!-- Event selector -->
@@ -1312,5 +1301,6 @@ body.flash-red   { animation: flashR 0.5s ease forwards; }
 <div id="toast"></div>
 
 <script src="/scanner.js"></script>
+<script src="/delivery.js"></script>
 </body>
 </html>
