@@ -9099,11 +9099,44 @@ async function loadStandaloneFormsList() {
       <td><div class="action-btns">
         <button class="btn-sm" onclick='openStandaloneFormBuilder(${fJson})'>Edit<\/button>
         <button class="btn-sm" onclick="copyStandaloneFormLink('${f.slug}', this)">Copy Link<\/button>
-            <button class="btn-sm" onclick="openDeliveryQR('${f.id}')">Delivery QR<\/button>
+        <button class="btn-sm" data-action="openDeliveryQrs" data-args='["${f.id}"]'>Delivery QRs<\/button>
         <button class="btn-sm danger" onclick="deleteStandaloneFormFromList('${f.id}', ${JSON.stringify(f.title || 'Untitled Form')})">Delete<\/button>
       <\/div><\/td>
     <\/tr>`;
   }).join('');
+}
+
+async function openDeliveryQrs(formId) {
+  const data = await apiFetch('/api/admin/delivery/' + formId);
+  if (!data) return;
+  if (!data.items.length) { alert('This form has no responses yet.'); return; }
+  const wrap = document.createElement('div');
+  wrap.style.cssText = 'position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;padding:16px';
+  const boxes = data.columns.map(c => {
+    const on = data.fields ? data.fields.includes(c.id) : /name|size/i.test(c.label);
+    return `<label style="display:flex;gap:8px;padding:6px 0"><input type="checkbox" style="width:auto" value="${escapeHtml(c.id)}" ${on ? 'checked' : ''}>${escapeHtml(c.label)}</label>`;
+  }).join('');
+  wrap.innerHTML = `<div class="admin-card" style="width:100%;max-width:420px;max-height:85vh;overflow:auto;padding:20px">
+    <h3>Delivery QRs</h3><p style="color:var(--grey);font-size:13px">${data.items.length} labels. Tick what to show on the label and on scan.</p>
+    ${boxes}<div style="display:flex;gap:8px;margin-top:14px"><button class="btn btn-primary" data-ok>Download PDF</button><button class="btn-sm" data-close>Close</button></div></div>`;
+  document.body.appendChild(wrap);
+  wrap.querySelector('[data-close]').addEventListener('click', () => wrap.remove());
+  const ok = wrap.querySelector('[data-ok]');
+  ok.addEventListener('click', async () => {
+    ok.disabled = true;
+    try {
+      const fields = [...wrap.querySelectorAll('input:checked')].map(i => i.value);
+      if (!await apiFetch(`/api/admin/delivery/${formId}/setup`, 'POST', { fields })) return;
+      const r = await fetch(`/api/admin/delivery/${formId}/labels`, { headers: { 'Authorization': `Bearer ${adminToken}` } });
+      if (!r.ok) { showAdminError('Could not create the PDF'); return; }
+      const url = URL.createObjectURL(await r.blob());
+      const a = document.createElement('a');
+      a.href = url; a.download = 'delivery-labels.pdf'; a.click();
+      URL.revokeObjectURL(url);
+      wrap.remove();
+    } catch { showAdminError('Could not create the PDF'); }
+    finally { ok.disabled = false; }
+  });
 }
 
 function copyStandaloneFormLink(slug, btnEl) {
@@ -20255,33 +20288,4 @@ function closeComingSoon() {
   ov.setAttribute('aria-hidden', 'true');
   document.body.style.overflow = '';
   if (_csReturnFocus && _csReturnFocus.focus) _csReturnFocus.focus({ preventScroll: true });
-}
-
-/* Delivery QR: pick which sheet columns show on scan, then download printable QRs */
-async function openDeliveryQR(formId) {
-  const data = await apiFetch(`/api/admin/delivery/${formId}/items`);
-  if (!data || data.error) return;
-  const sel = data.selected.length ? data.selected : data.columns.filter(c => /name|size/i.test(c.label)).map(c => c.id);
-  const d = document.createElement('dialog');
-  d.style.cssText = 'max-width:420px;width:90%;max-height:80vh;overflow:auto;padding:20px;border-radius:12px;background:#161616;color:#eee;border:1px solid #444';
-  d.innerHTML = `<h3>Delivery QR (${data.items.length} entries)</h3><p>Show on scan:</p><div></div>
-    <p><button class="btn-sm" data-go>Save &amp; download PDF</button> <button class="btn-sm" data-x>Close</button></p>`;
-  data.columns.forEach(c => {
-    const l = document.createElement('label'), i = document.createElement('input');
-    l.style.cssText = 'display:block;margin:6px 0'; i.type = 'checkbox'; i.value = c.id; i.checked = sel.includes(c.id);
-    l.append(i, ' ' + c.label); d.querySelector('div').append(l);
-  });
-  d.querySelector('[data-x]').onclick = () => d.close();
-  d.onclose = () => d.remove();
-  d.querySelector('[data-go]').onclick = async e => {
-    const btn = e.target; btn.disabled = true;
-    const cols = [...d.querySelectorAll('input:checked')].map(i => i.value);
-    const ok = await apiFetch(`/api/admin/delivery/${formId}/fields`, 'POST', { cols });
-    const r = ok && !ok.error && await fetch(`/api/admin/delivery/${formId}/qr.pdf`, { headers: { Authorization: 'Bearer ' + adminToken }, credentials: 'include' });
-    if (!r || !r.ok) { btn.disabled = false; return showAdminError('Could not create the QR PDF'); }
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(await r.blob()); a.download = 'delivery-qr.pdf'; a.click();
-    d.close();
-  };
-  document.body.append(d); d.showModal();
 }
