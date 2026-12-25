@@ -5351,6 +5351,78 @@ app.get("/sheet-view.js", (req, res) => {
       res.status(e.status || 500).json({ error: e.status ? e.message : "Sync failed" });
     }
   });
+  /* ── delivery QRs for standalone forms (merch etc.), stored in the live sheet ── */
+  const DL = { d_delivered: "Delivered", d_at: "Delivered at", d_by: "Delivered by" };
+  const marking = new Set();
+  const dlGuard = requireSection("forms");
+  const addDl = (meta) => { for (const [cid, label] of Object.entries(DL)) if (!meta[cid]) meta[cid] = { custom: true, label, type: "text", ...(cid === "d_delivered" ? { fmt: { t: "checkbox" } } : {}) }; };
+  async function dlData(id) {
+    const ds = await getDataset("form", id, true), sheet = await getSheet("form", id, false);
+    const cols = ds.columns.filter((c) => !DL[c.id]);
+    let ids = settingsOf(sheet).delivery_fields;
+    if (!ids) ids = cols.filter((c) => /name|size/i.test(c.label)).map((c) => c.id);
+    const fields = cols.filter((c) => ids.includes(c.id));
+    const nameCol = cols.find((c) => /\bname\b/i.test(c.label));
+    const show = (c, v) => c.fmt && c.fmt.t === "checkbox" ? (/^(true|yes|y|1|\u2713)$/i.test(String(v || "").trim()) ? "TRUE" : "FALSE") : String(v || "-");
+    const rows = ds.rows.map((r) => ({
+      key: r.key,
+      name: (nameCol && r.v[nameCol.id]) || "Response " + r.key.slice(0, 8),
+      info: fields.filter((c) => c !== nameCol).map((c) => [c.label, show(c, r.v[c.id])]),
+      delivered: /^true$/i.test(r.v.d_delivered || ""), at: r.v.d_at || "", by: r.v.d_by || "",
+    }));
+    return { title: ds.title, cols: cols.map((c) => ({ id: c.id, label: c.label })), selected: fields.map((c) => c.id), rows };
+  }
+
+  app.get("/api/admin/delivery/:id", dlGuard, wrap(async (req, res) => res.json(await dlData(req.params.id))));
+
+  app.post("/api/admin/delivery/:id/pdf", dlGuard, wrap(async (req, res) => {
+    const id = req.params.id, sheet = await getSheet("form", id, true);
+    if (!sheet) return res.status(503).json({ error: SQL_HINT });
+    const picked = (Array.isArray(req.body.fields) ? req.body.fields : []).map(String).slice(0, 12);
+    await mutateMeta({ kind: "form", id }, sheet, (meta) => {
+      (meta.__settings = meta.__settings || {}).delivery_fields = picked;
+      addDl(meta);
+    });
+    sheetCache.delete("form:" + id);
+    const data = await dlData(id), PDF = require("pdfkit"), QR = require("qrcode");
+    const doc = new PDF({ size: "A4", margin: 0 });
+    res.setHeader("Content-Type", "application/pdf");
+    doc.pipe(res);
+    for (let i = 0; i < data.rows.length; i++) {
+      const r = data.rows[i], n = i % 12;
+      if (i && !n) doc.addPage();
+      const x = (n % 3) * 198, y = Math.floor(n / 3) * 210;
+      doc.rect(x + 6, y + 6, 186, 198).stroke("#bbbbbb");
+      doc.image(await QR.toBuffer(`KFSD:${id}:${r.key}`, { width: 300, margin: 1 }), x + 44, y + 12, { width: 110 });
+      doc.fillColor("#000").font("Helvetica-Bold").fontSize(10).text(r.name, x + 12, y + 126, { width: 174, height: 24, align: "center", ellipsis: true });
+      doc.font("Helvetica").fontSize(8).text(r.info.map(([l, v]) => `${l}: ${v}`).join("\n"), x + 12, y + 152, { width: 174, height: 48, align: "center", ellipsis: true });
+    }
+    doc.end();
+  }));
+
+  app.post("/api/admin/delivery/:id/mark", dlGuard, wrap(async (req, res) => {
+    const id = req.params.id, key = String(req.body.key || ""), on = req.body.delivered !== false;
+    const lock = id + ":" + key;
+    if (marking.has(lock)) return res.status(409).json({ error: "Already being marked, try again" });
+    marking.add(lock);
+    try {
+      const sheet = await getSheet("form", id, true);
+      if (!sheet) return res.status(503).json({ error: SQL_HINT });
+      await mutateMeta({ kind: "form", id }, sheet, addDl);
+      let row = (await dlData(id)).rows.find((r) => r.key === key);
+      if (!row) return res.status(404).json({ error: "Not found in this form" });
+      if (on && row.delivered) return res.json({ already: true, row });
+      const now = new Date().toISOString(), who = req.admin.name || "Admin";
+      const up = Object.entries({ d_delivered: on ? "TRUE" : "FALSE", d_at: on ? now : "", d_by: on ? who : "" })
+        .map(([col_key, value]) => ({ sheet_id: sheet.id, row_key: key, col_key, value, updated_by: who, updated_at: now }));
+      const { error } = await supabase.from("live_sheet_cells").upsert(up, { onConflict: "sheet_id,row_key,col_key" });
+      if (error) throw new Error(error.message);
+      bust("form", id);
+      broadcast(hubFor("form", id), { t: "changed" });
+      res.json({ row: { ...row, delivered: on, at: on ? now : "", by: on ? who : "" } });
+    } finally { marking.delete(lock); }
+  }));
+
 })(app, {
   supabase, requireSection, logActivity, sendTicketEmail,
   parseFormSchema, pickTargetEmail, rateLimit, ipKeyGenerator, crypto,
