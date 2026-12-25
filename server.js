@@ -4139,7 +4139,7 @@ app.get("/live-sheet.js", (req, res) => {
  * Needs live-sheets.sql. Single Node instance assumed (same as the rest of KFS).
  * ───────────────────────────────────────────────────────────────────────────── */
 const _lsMount = function mountLiveSheets(app, deps) {
-  const { supabase, requireSection, requireAnySection, logActivity, parseFormSchema, pickTargetEmail, rateLimit, ipKeyGenerator, crypto } = deps;
+  const { supabase, requireSection, logActivity, parseFormSchema, pickTargetEmail, rateLimit, ipKeyGenerator, crypto } = deps;
   const SECRET = deps.secret || process.env.LIVE_SHEET_SECRET || process.env.JWT_SECRET;
   if (!SECRET) throw new Error("[live-sheets] JWT_SECRET (or LIVE_SHEET_SECRET) is required");
 
@@ -4919,114 +4919,132 @@ const _lsMount = function mountLiveSheets(app, deps) {
     } catch {}
   }
 
-  /* ── Merch / item delivery QR (standalone forms). Nothing is emailed. ───────── */
-  const dCol = "c_delivered";
-  const dSign = (f, r) => crypto.createHmac("sha256", SECRET).update(`delivery:${f}:${r}`).digest("hex").slice(0, 16);
-  const dGuard = requireAnySection("forms", "events");
-  async function dLoad(formId) {
-    bust("form", formId);
-    const ds = await getDataset("form", formId, true);
-    const sheet = await getSheet("form", formId, false);
-    const { data: pend } = await supabase.from("standalone_form_responses").select("id").eq("form_id", formId).eq("payment_status", "pending");
-    const skip = new Set((pend || []).map((r) => String(r.id)));
-    return { ds, sheet, rows: ds.rows.filter((r) => !skip.has(r.key)) };
-  }
-  const dSaved = (sheet) => (sheet && sheet.col_meta && sheet.col_meta.__delivery && sheet.col_meta.__delivery.cols) || [];
-  function dItem(ds, sheet, r) {
-    let ids = dSaved(sheet);
-    if (!ids.length) ids = ds.columns.filter((c) => /name|size/i.test(c.label || "")).map((c) => c.id);
-    const fields = ids.map((id) => ds.columns.find((c) => c.id === id)).filter(Boolean).map((c) => {
-      const f = Object.assign({}, c.fmt, r.f && r.f["*"], r.f && r.f[c.id]), x = String(r.v[c.id] || "");
-      return { label: c.label, value: x, ...(f.t === "checkbox" ? { check: /^(true|yes|y|1)$/i.test(x.trim()) } : {}) };
-    });
-    return { key: r.key, n: r.n, fields, delivered: r.v[dCol] || "" };
-  }
-  const dChanged = (formId) => { bust("form", formId); broadcast(hubFor("form", formId), { t: "changed" }); };
-
-  app.get("/api/admin/delivery/forms", dGuard, wrap(async (req, res) => {
-    const { data, error } = await supabase.from("standalone_forms").select("id,title").order("created_at", { ascending: false });
-    if (error) throw new Error(error.message);
-    res.json(data || []);
-  }));
-  app.get("/api/admin/delivery/:formId/items", dGuard, wrap(async (req, res) => {
-    noStore(res);
-    const { ds, sheet, rows } = await dLoad(req.params.formId);
-    res.json({ items: rows.map((r) => dItem(ds, sheet, r)),
-      columns: ds.columns.filter((c) => c.id !== dCol).map((c) => ({ id: c.id, label: c.label })), selected: dSaved(sheet) });
-  }));
-  app.post("/api/admin/delivery/:formId/fields", requireSection("forms"), wrap(async (req, res) => {
-    const sheet = await getSheet("form", req.params.formId, true);
-    if (!sheet) return res.status(503).json({ error: SQL_HINT });
-    const cols = (Array.isArray(req.body.cols) ? req.body.cols : []).map(String).slice(0, 12);
-    const col_meta = { ...(sheet.col_meta || {}), __delivery: { cols }, [dCol]: (sheet.col_meta || {})[dCol] || { custom: true, label: "Delivered", type: "text" } };
-    const { error } = await supabase.from("live_sheets").update({ col_meta }).eq("id", sheet.id);
-    if (error) throw new Error(error.message);
-    dChanged(req.params.formId);
-    res.json({ ok: true });
-  }));
-  app.get("/api/admin/delivery/:formId/qr.pdf", requireSection("forms"), wrap(async (req, res) => {
-    const formId = req.params.formId, { ds, sheet, rows } = await dLoad(formId);
-    const PDF = require("pdfkit"), doc = new PDF({ size: "A4", margin: 0 });
-    res.setHeader("Content-Type", "application/pdf");
-    res.setHeader("Content-Disposition", 'attachment; filename="delivery-qr.pdf"');
-    doc.pipe(res);
-    const W = 198, H = 280;            // 3 x 3 labels per page
-    for (let i = 0; i < rows.length; i++) {
-      if (i && i % 9 === 0) doc.addPage();
-      const x = (i % 3) * W, y = Math.floor((i % 9) / 3) * H, it = dItem(ds, sheet, rows[i]);
-      const png = await QRCode.toBuffer(`KD1.${formId}.${it.key}.${dSign(formId, it.key)}`, { width: 360, margin: 1 });
-      doc.rect(x + 4, y + 4, W - 8, H - 8).dash(3, { space: 3 }).strokeColor("#999").stroke().undash();
-      doc.image(png, x + 29, y + 12, { width: 140 });
-      const text = it.fields.map((f) => `${f.label}: ${f.check === undefined ? f.value : f.check ? "TRUE" : "FALSE"}`).join("\n");
-      doc.fontSize(9).fillColor("#000").text(`#${it.n}\n${text}`, x + 12, y + 156, { width: W - 24, height: 110, align: "center", ellipsis: true });
-    }
-    doc.end();
-  }));
-  app.post("/api/admin/delivery/lookup", dGuard, wrap(async (req, res) => {
-    const [tag, formId, key, sig] = String(req.body.code || "").trim().split(".");
-    if (tag !== "KD1" || !sig || !safeEq(sig, dSign(formId, key))) return res.status(404).json({ error: "Not a delivery QR" });
-    const { ds, sheet, rows } = await dLoad(formId), r = rows.find((x) => x.key === key);
-    if (!r) return res.status(404).json({ error: "Entry was removed or payment is pending" });
-    res.json({ formId, title: ds.title, item: dItem(ds, sheet, r) });
-  }));
-  app.post("/api/admin/delivery/:formId/mark", dGuard, wrap(async (req, res) => {
-    const formId = req.params.formId, key = String(req.body.key || "");
-    const { rows } = await dLoad(formId);
-    if (!rows.some((r) => r.key === key)) return res.status(404).json({ error: "Entry not found" });
-    let sheet = await getSheet("form", formId, true);
-    if (!sheet) return res.status(503).json({ error: SQL_HINT });
-    if (!(sheet.col_meta || {})[dCol]) {
-      const col_meta = { ...(sheet.col_meta || {}), [dCol]: { custom: true, label: "Delivered", type: "text" } };
-      const { error } = await supabase.from("live_sheets").update({ col_meta }).eq("id", sheet.id);
-      if (error) throw new Error(error.message);
-    }
-    const match = { sheet_id: sheet.id, row_key: key, col_key: dCol };
-    if (req.body.undo) {
-      const { error } = await supabase.from("live_sheet_cells").delete().match(match);
-      if (error) throw new Error(error.message);
-    } else {
-      const who = req.admin.username || req.admin.name;
-      const row = { value: `Yes · ${new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} · ${who}`, updated_by: "admin:" + who, updated_at: new Date().toISOString() };
-      let { error } = await supabase.from("live_sheet_cells").insert([{ ...match, ...row }]);
-      if (error && error.code === "23505") {           // cell exists: only claim it if it was cleared in the sheet
-        const u = await supabase.from("live_sheet_cells").update(row).match(match).eq("value", "").select("row_key");
-        if (!u.error && !(u.data || []).length) return res.status(409).json({ error: "Already delivered" });
-        error = u.error;
-      }
-      if (error) throw new Error(error.message);
-    }
-    logActivity(req.admin.id, req.admin.name, req.body.undo ? "delivery_undo" : "delivery", "standalone_form", `${formId} #${key}`).catch(() => {});
-    dChanged(formId);
-    res.json({ ok: true });
-  }));
-
   console.log("[live-sheets] mounted: /sheet/:token, /live/admin/:kind/:id, /api/ls/*");
   return { probe, getDataset, present, notify, flushLog, _internals: { sign, verify, compose } };
 };
 
 global.__ksLive = _lsMount(app, {
-  supabase, requireSection, requireAnySection, logActivity, parseFormSchema, pickTargetEmail,
+  supabase, requireSection, logActivity, parseFormSchema, pickTargetEmail,
   rateLimit, ipKeyGenerator, crypto, secret: JWT_SECRET, clientVer: _LS_VER,
+});
+
+// ── Item delivery (merch etc.): printed QR labels, nothing is emailed ─────────
+// Status lives in the form's live sheet as three custom columns.
+const DLV = { done: "c_dlv", at: "c_dlvat", by: "c_dlvby" };
+const DLV_TRUE = /^(true|yes|y|1|\u2713)$/i;
+const dlvSig = (f, k) => crypto.createHmac("sha256", JWT_SECRET).update(`dlv:${f}:${k}`).digest("base64url").slice(0, 12);
+const dlvBase = "/api/admin/delivery";
+const dlvRoute = (method, p, fn) => app[method](dlvBase + p, requireSection("forms"), async (req, res) => {
+  try { await fn(req, res); }
+  catch (e) { console.error("[delivery]", e.message); if (!res.headersSent) res.status(500).json({ error: "Delivery request failed" }); }
+});
+const dlvCheck = ({ error, data }) => { if (error) throw new Error(error.message); return data; };
+
+async function dlvLoad(formId) {
+  const ds = await global.__ksLive.getDataset("form", formId, true);
+  const sheet = dlvCheck(await supabase.from("live_sheets").select("id,col_meta").eq("kind", "form").eq("target_id", formId).maybeSingle());
+  const columns = ds.columns.filter((c) => !Object.values(DLV).includes(c.id));
+  const fields = sheet?.col_meta?.[DLV.done]?.fields || null;
+  const nameCol = columns.find((c) => /name/i.test(c.label));
+  const val = (c, r) => c.fmt?.t === "checkbox" ? (DLV_TRUE.test(r.v[c.id] || "") ? "TRUE" : "FALSE") : String(r.v[c.id] || "");
+  const items = ds.rows.map((r) => ({
+    key: r.key,
+    name: (nameCol && val(nameCol, r)) || `Row ${r.n}`,
+    fields: columns.filter((c) => c !== nameCol && (fields || []).includes(c.id)).map((c) => ({ label: c.label, value: val(c, r) })),
+    delivered: DLV_TRUE.test(r.v[DLV.done] || ""), at: r.v[DLV.at] || "", by: r.v[DLV.by] || "",
+  }));
+  return { title: ds.title, sheet, columns, fields, items };
+}
+const dlvTouch = (id) => supabase.from("live_sheets").update({ updated_at: new Date().toISOString() }).eq("id", id);
+
+dlvRoute("get", "/forms", async (req, res) => {
+  const sheets = dlvCheck(await supabase.from("live_sheets").select("target_id,col_meta").eq("kind", "form"));
+  const ids = sheets.filter((s) => s.col_meta?.[DLV.done]).map((s) => s.target_id);
+  res.json(ids.length ? dlvCheck(await supabase.from("standalone_forms").select("id,title").in("id", ids)) : []);
+});
+
+dlvRoute("get", "/:formId", async (req, res) => {
+  const d = await dlvLoad(req.params.formId);
+  res.json({ title: d.title, fields: d.fields, columns: d.columns.map((c) => ({ id: c.id, label: c.label })), items: d.items });
+});
+
+dlvRoute("post", "/:formId/setup", async (req, res) => {
+  const target = { kind: "form", target_id: req.params.formId };
+  let sheet = dlvCheck(await supabase.from("live_sheets").select("id,col_meta").match(target).maybeSingle());
+  if (!sheet) sheet = dlvCheck(await supabase.from("live_sheets").insert([target]).select("id,col_meta").single());
+  const meta = sheet.col_meta || {};
+  const col = (id, label, extra) => { meta[id] = { custom: true, type: "text", label, ...extra, ...meta[id] }; };
+  col(DLV.done, "Delivered", { fmt: { t: "checkbox" } });
+  col(DLV.at, "Delivered at");
+  col(DLV.by, "Delivered by");
+  meta[DLV.done].fields = (Array.isArray(req.body?.fields) ? req.body.fields : []).map(String).slice(0, 12);
+  dlvCheck(await supabase.from("live_sheets").update({ col_meta: meta, updated_at: new Date().toISOString() }).eq("id", sheet.id));
+  res.json({ ok: true });
+});
+
+dlvRoute("get", "/:formId/labels", async (req, res) => {
+  const d = await dlvLoad(req.params.formId);
+  const PDFDocument = require("pdfkit");
+  const codes = await Promise.all(d.items.map((i) => QRCode.toBuffer(`KFSD|${req.params.formId}|${i.key}|${dlvSig(req.params.formId, i.key)}`, { margin: 1, width: 300 })));
+  res.setHeader("Content-Type", "application/pdf");
+  res.setHeader("Content-Disposition", 'attachment; filename="delivery-labels.pdf"');
+  const doc = new PDFDocument({ size: "A4", margin: 0 });
+  doc.pipe(res);
+  const W = 279.5, H = 134, txt = (s) => String(s).replace(/₹/g, "Rs ");
+  d.items.forEach((item, n) => {
+    if (n && n % 12 === 0) doc.addPage();
+    const x = 18 + (n % 2) * W, y = 18 + Math.floor((n % 12) / 2) * H;
+    doc.rect(x, y, W, H).dash(3, { space: 3 }).strokeColor("#999").stroke();
+    doc.image(codes[n], x + 8, y + 14, { width: 106 });
+    const at = { width: W - 130, ellipsis: true };
+    doc.fillColor("#000").font("Helvetica-Bold").fontSize(11).text(txt(item.name), x + 122, y + 14, { ...at, height: 28 });
+    let ty = y + 46;
+    for (const f of item.fields.slice(0, 6)) {
+      doc.font("Helvetica").fontSize(8.5).text(txt(`${f.label}: ${f.value}`), x + 122, ty, { ...at, height: 11 });
+      ty += 13;
+    }
+  });
+  doc.end();
+});
+
+dlvRoute("post", "/:formId/mark", async (req, res) => {
+  const formId = req.params.formId;
+  let key = String(req.body?.key || "");
+  if (req.body?.code) {
+    const [tag, f, k, sig] = String(req.body.code).trim().split("|");
+    if (tag !== "KFSD" || !k) return res.status(400).json({ error: "Not a delivery label" });
+    if (f !== formId) return res.status(400).json({ error: "This label belongs to a different form" });
+    if (sig !== dlvSig(f, k)) return res.status(400).json({ error: "Invalid label" });
+    key = k;
+  }
+  const d = await dlvLoad(formId);
+  const item = d.items.find((i) => i.key === key);
+  if (!item || !d.sheet) return res.status(404).json({ error: "Entry not found (deleted from the sheet?)" });
+  const at = new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" });
+  const cell = (col_key, value) => ({ sheet_id: d.sheet.id, row_key: key, col_key, value, updated_by: req.admin.name, updated_at: new Date().toISOString() });
+  // The insert is the lock: two phones scanning at once cannot both succeed.
+  const { error } = await supabase.from("live_sheet_cells").insert([cell(DLV.done, "TRUE")]);
+  if (error) {
+    if (error.code !== "23505") throw new Error(error.message);
+    const claimed = dlvCheck(await supabase.from("live_sheet_cells").update(cell(DLV.done, "TRUE"))
+      .match({ sheet_id: d.sheet.id, row_key: key, col_key: DLV.done })
+      .not("value", "in", "(TRUE,true,True,YES,Yes,yes,Y,y,1)").select("row_key"));
+    if (!claimed.length) return res.json({ status: "already", item: { ...item, delivered: true } });
+  }
+  dlvCheck(await supabase.from("live_sheet_cells").upsert([cell(DLV.at, at), cell(DLV.by, req.admin.name)], { onConflict: "sheet_id,row_key,col_key" }));
+  await dlvTouch(d.sheet.id);
+  logActivity(req.admin.id, req.admin.name, "delivery_mark", "standalone_form", `${item.name} — ${d.title}`).catch(() => {});
+  res.json({ status: "delivered", item: { ...item, delivered: true, at, by: req.admin.name } });
+});
+
+dlvRoute("post", "/:formId/undo", async (req, res) => {
+  const d = await dlvLoad(req.params.formId);
+  const item = d.items.find((i) => i.key === String(req.body?.key || ""));
+  if (!item || !d.sheet) return res.status(404).json({ error: "Entry not found" });
+  dlvCheck(await supabase.from("live_sheet_cells").delete().match({ sheet_id: d.sheet.id, row_key: item.key }).in("col_key", Object.values(DLV)));
+  await dlvTouch(d.sheet.id);
+  logActivity(req.admin.id, req.admin.name, "delivery_undo", "standalone_form", `${item.name} — ${d.title}`).catch(() => {});
+  res.json({ status: "undone", item: { ...item, delivered: false, at: "", by: "" } });
 });
 
 app.get("/sheet-view.js", (req, res) => {
@@ -21272,7 +21290,6 @@ app.post("/api/admin/wall/prune-views", authMiddleware, async (req, res) => {
 app.get("/scanner", (req, res) => {
   res.sendFile(path.join(__dirname, "public", "scanner.html"));
 });
-app.get("/delivery.js", (req, res) => res.sendFile(path.join(__dirname, "public", "delivery.js")));
 app.get("/scanner.js", (req, res) => {
   res.setHeader("Content-Type", "application/javascript");
   res.sendFile(path.join(__dirname, "public", "scanner.js"));
