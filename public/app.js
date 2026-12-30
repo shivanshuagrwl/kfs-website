@@ -1370,7 +1370,8 @@ async function renderBlogDetail(blog, id) {
   // while PRESERVING inline formatting (links, bold, italic, etc.) — the previous
   // version of this flattened everything to plain text via textContent, which
   // silently deleted every <a href> in blog posts.
-  let content = blog.content || '';
+  const _bf = splitBlogFont(blog.content);
+  let content = _bf.html;
   const tmp = document.createElement('div');
   tmp.innerHTML = content;
   // Normalize <br> to a simple space; it doesn't start a new paragraph on its own.
@@ -1396,6 +1397,12 @@ async function renderBlogDetail(blog, id) {
   }
   if (current) paragraphs.push(current); // flush remainder
   content = paragraphs.map(p => `<p>${p}</p>`).join('');
+  // Posts with images keep the editor's own layout, so each image stays where it was put.
+  const _hasImg = !!tmp.querySelector('img');
+  if (_hasImg) content = _bf.html;
+  const _bodyEl = document.getElementById('blog-detail-body');
+  _bodyEl.dataset.font = _bf.font;
+  _bodyEl.classList.toggle('has-img', _hasImg);
   document.getElementById('blog-detail-body').innerHTML = (typeof DOMPurify !== 'undefined')
     ? DOMPurify.sanitize(content, { ADD_ATTR: ['target', 'rel'] })
     : content;
@@ -3765,7 +3772,11 @@ function openBlogModal(blog=null) {
   document.getElementById('blog-edit-id').value = blog?.id||'';
   document.getElementById('blog-title').value = blog?.title||'';
   document.getElementById('blog-excerpt').value = blog?.excerpt||'';
-  document.getElementById('blog-editor-content').innerHTML = blog?.content||'';
+  const _bf = splitBlogFont(blog?.content||'');
+  document.getElementById('blog-editor-content').innerHTML = _bf.html;
+  document.getElementById('blog-font').value = _bf.font;
+  applyBlogEditorFont();
+  _blogRange = null;
   document.getElementById('blog-published').value = blog?.published ? 'true':'false';
   document.getElementById('blog-has-spoilers').checked = !!blog?.has_spoilers;
   document.getElementById('blog-cover').value='';
@@ -3953,7 +3964,9 @@ async function saveBlog() {
   const authorVal = window._blogAuthorPicker ? window._blogAuthorPicker.getValue() : '';
   fd.append('author', authorVal);
   fd.append('excerpt', document.getElementById('blog-excerpt').value);
-  fd.append('content', document.getElementById('blog-editor-content').innerHTML);
+  const _font = document.getElementById('blog-font').value;
+  const _html = document.getElementById('blog-editor-content').innerHTML;
+  fd.append('content', _font ? `<div data-kfs-font="${_font}">${_html}<\/div>` : _html);
   fd.append('published', document.getElementById('blog-published').value);
   fd.append('has_spoilers', document.getElementById('blog-has-spoilers').checked ? 'true' : 'false');
   fd.append('sections', JSON.stringify(window._blogSections||[]));
@@ -5322,6 +5335,64 @@ function execCmd(cmd, val=null) {
   document.getElementById('blog-editor-content').focus();
   document.execCommand(cmd, false, val);
 }
+// ── Blog font + inline images ──
+function splitBlogFont(content) {
+  const d = document.createElement('template');
+  d.innerHTML = content || '';
+  const el = d.content.firstElementChild;
+  if (el && el.dataset.kfsFont !== undefined && d.content.childNodes.length === 1) {
+    return { font: el.dataset.kfsFont, html: el.innerHTML };
+  }
+  return { font: '', html: content || '' };
+}
+function applyBlogEditorFont() {
+  document.getElementById('blog-editor-content').dataset.font = document.getElementById('blog-font').value;
+}
+// Remember where the cursor was, because the file dialog takes focus away.
+let _blogRange = null;
+document.addEventListener('selectionchange', () => {
+  const ed = document.getElementById('blog-editor-content');
+  const sel = window.getSelection();
+  if (ed && sel.rangeCount && ed.contains(sel.anchorNode)) _blogRange = sel.getRangeAt(0).cloneRange();
+});
+function pickBlogImage() { document.getElementById('blog-inline-image').click(); }
+async function uploadBlogImage(input) {
+  const file = input.files && input.files[0];
+  input.value = '';
+  if (!file) return;
+  const btn = document.querySelector('[data-action="pickBlogImage"]');
+  const save = document.querySelector('button[data-action="saveBlog"]');
+  const postId = document.getElementById('blog-edit-id').value;
+  btn.disabled = save.disabled = true; btn.textContent = 'Uploading…';
+  try {
+    const fd = new FormData();
+    fd.append('image', file);
+    const res = await fetch('/api/admin/blogs/image', { method:'POST', credentials:'include', headers:{'Authorization':'Bearer '+adminToken,'X-CSRF-Token':_csrfToken||''}, body:fd });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.url) throw new Error(data.error || 'Image upload failed');
+    if (document.getElementById('blog-edit-id').value !== postId) return;
+    const ed = document.getElementById('blog-editor-content');
+    const img = document.createElement('img');
+    img.src = data.url; img.alt = '';
+    let range = _blogRange;
+    if (!range || !ed.contains(range.startContainer)) { range = document.createRange(); range.selectNodeContents(ed); range.collapse(false); }
+    range.collapse(false);
+    range.insertNode(img);
+    range.setStartAfter(img); range.collapse(true);
+    ed.focus();
+    const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
+    window._blogModalDirty = true;
+  } catch (e) {
+    alert(e.message);
+  } finally {
+    btn.disabled = save.disabled = false; btn.textContent = '+ Image';
+  }
+}
+document.addEventListener('change', e => {
+  if (e.target.id === 'blog-font') applyBlogEditorFont();
+  if (e.target.id === 'blog-inline-image') uploadBlogImage(e.target);
+});
+
 function insertLink() {
   let url = prompt('Enter URL:');
   if (!url) return;
