@@ -28,6 +28,7 @@
 <link rel="dns-prefetch" href="https://supabase.co">
 <link rel="dns-prefetch" href="https://cdnjs.cloudflare.com">
 <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=DM+Mono:wght@400;500&family=Anton&family=Caveat:wght@600;700&display=swap" rel="stylesheet" data-static="1">
+<link href="https://fonts.googleapis.com/css2?family=Courier+Prime:wght@400;700&family=Inter:wght@400;600&family=Lora:ital,wght@0,400;0,600;1,400&family=Merriweather:ital,wght@0,400;0,700;1,400&family=Playfair+Display:ital,wght@0,400;0,600;1,400&family=Poppins:wght@400;600&display=swap" rel="stylesheet" data-static="1">
 
 <!-- ── Open Graph (WhatsApp / LinkedIn / Facebook previews) ─────────────── -->
 <meta property="og:type" content="website">
@@ -2222,6 +2223,17 @@ body.light-mode .spoiler-btn-secondary{background:rgba(0,0,0,.05);color:#111;bor
   outline:none;font-family:inherit;font-size:15px;line-height:1.7;background:var(--card);
   border-radius:0 0 3px 3px}
 #blog-editor-content:focus{border-color:var(--grey)}
+#blog-editor-content img{display:block;max-width:100%;height:auto;margin:1em auto;border-radius:6px}
+.blog-detail-body img{display:block;height:auto;border-radius:6px}
+.blog-detail-body.has-img > div{margin:0 0 1.3em}
+[data-font="lora"],[data-font="lora"] *{font-family:"Lora",serif !important}
+[data-font="merriweather"],[data-font="merriweather"] *{font-family:"Merriweather",serif !important}
+[data-font="playfair"],[data-font="playfair"] *{font-family:"Playfair Display",serif !important}
+[data-font="dmserif"],[data-font="dmserif"] *{font-family:"DM Serif Display",serif !important}
+[data-font="inter"],[data-font="inter"] *{font-family:"Inter",sans-serif !important}
+[data-font="poppins"],[data-font="poppins"] *{font-family:"Poppins",sans-serif !important}
+[data-font="courier"],[data-font="courier"] *{font-family:"Courier Prime",monospace !important}
+[data-font="caveat"],[data-font="caveat"] *{font-family:"Caveat",cursive !important}
 
 /* ── MOBILE GENERAL ──────────────────────────────────────────────────── */
 @media(max-width:768px){
@@ -6876,6 +6888,9 @@ KFS — KIIT Film Society"></textarea>
     <div class="form-group">
       <label>Content</label>
       <div class="editor-toolbar">
+        <select id="blog-font" aria-label="Post font" class="editor-btn" style="background:#0d0d0d;width:auto"><option value="">Default font</option><option value="lora">Lora</option><option value="merriweather">Merriweather</option><option value="playfair">Playfair Display</option><option value="dmserif">DM Serif Display</option><option value="inter">Inter</option><option value="poppins">Poppins</option><option value="courier">Courier Prime (typewriter)</option><option value="caveat">Caveat (handwritten)</option></select>
+        <button data-action="pickBlogImage" class="editor-btn">+ Image</button>
+        <input type="file" id="blog-inline-image" accept="image/*" hidden>
         <button data-action="execCmd" data-args='["bold"]' class="editor-btn"><b>B</b></button>
         <button data-action="execCmd" data-args='["italic"]' class="editor-btn"><i>I</i></button>
         <button data-action="execCmd" data-args='["formatBlock", "h2"]' class="editor-btn">H2</button>
