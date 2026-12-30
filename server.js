@@ -6545,6 +6545,28 @@ app.get(
   },
 );
 
+// Inline images placed inside a blog post body
+app.post(
+  "/api/admin/blogs/image",
+  requireSection("blogs"),
+  (req, res, next) => {
+    upload.single("image")(req, res, (err) => {
+      if (!err) return next();
+      res.status(400).json({ error: err.code === "LIMIT_FILE_SIZE" ? "Image must be under 20MB" : "Only image files are allowed" });
+    });
+  },
+  async (req, res) => {
+    if (!req.file) return res.status(400).json({ error: "No image provided" });
+    try {
+      const url = await uploadImage(req.file, "blogs");
+      res.json({ url });
+    } catch (e) {
+      console.error("[blog image]", e.message);
+      res.status(500).json({ error: "Image upload failed" });
+    }
+  },
+);
+
 app.post(
   "/api/admin/blogs",
   requireSection("blogs"),
