@@ -20468,6 +20468,18 @@ async function loadAwards(editing) {
     const field = (o, key, placeholder) => h("input", { value: o[key] || "", placeholder, oninput: e => o[key] = e.target.value });
     const save = async () => { try { await api("/api/admin/awards", { method: "PUT", json: c }); alert("Saved"); } catch (e) { alert(e.message); } };
     const defaults = ["Best Picture", "Best Director", "Best Original Screenplay", "Best Adapted Screenplay", "Best International Film", "Best Animated Feature", "Best Documentary", "Best Lead Actor", "Best Lead Actress", "Best Supporting Actor", "Best Supporting Actress", "Best Score", "Best Anime", "Best Indie Film", "KFS Gem of the Year"];
+  const addFilms = async k => {
+    const year = prompt("Add KFS films released in which year?", new Date().getFullYear());
+    if (!year) return;
+    try {
+      const r = await api("/api/movies"), films = Array.isArray(r) ? r : r.movies || [];
+      const have = new Set(k.nominees.map(n => (n.name || "").trim().toLowerCase()));
+      const fresh = films.filter(f => String(f.release_year) === year.trim() && !have.has(f.title.trim().toLowerCase()));
+      k.nominees.push(...fresh.map(f => ({ id: id(), name: f.title, sub: f.director ? "Directed by " + f.director : "", img: f.poster_image || "" })));
+      draw();
+      alert(fresh.length ? fresh.length + " films added. Check the list, then Save all." : "No new films found for " + year + ".");
+    } catch (e) { alert(e.message); }
+  };
     const draw = () => {
       const local = c.end ? new Date(Date.parse(c.end) - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 16) : "";
       root.replaceChildren(h("h2", { textContent: "Awards admin · " + c.results.total + " ballots" }),
@@ -20478,7 +20490,8 @@ async function loadAwards(editing) {
           !c.categories.length && btn("Load default categories", () => { c.categories = defaults.map(name => ({ id: id(), name, nominees: [] })); draw(); }), btn("Save all", save, "solid")),
         ...c.categories.map((k, i) => h("div", { style: "margin-top:40px" },
           h("div", { className: "kma-row" }, field(k, "name", "Category name"), btn("Add nominee", () => { k.nominees.push({ id: id() }); draw(); }),
-            btn("Delete category", () => { if (confirm("Delete category?")) { c.categories.splice(i, 1); draw(); } })),
+            /gem/i.test(k.name) && btn("Add KFS films by year", () => addFilms(k)),
+          btn("Delete category", () => { if (confirm("Delete category?")) { c.categories.splice(i, 1); draw(); } })),
           h("div", { className: "kma-grid" }, k.nominees.map((n, j) => h("div", { className: "kma-card" }, art(n), h("div", {},
             field(n, "name", "Name"), field(n, "sub", "Film / detail"), c.results.t[n.id] && h("small", { textContent: c.results.t[n.id] + " votes" }),
             h("input", { type: "file", accept: "image/jpeg,image/png,image/webp", onchange: async e => {
