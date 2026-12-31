@@ -20609,9 +20609,48 @@ async function loadAwards(editing) {
       alert(fresh.length ? fresh.length + " films added. Check the list, then Save all." : "No new films found for " + year + ".");
     } catch (e) { alert(e.message); }
   };
+    const stats = h("div", { className: "kma-stats" });
+    const analytics = async () => {
+      let voters;
+      try { ({ voters } = await api("/api/admin/awards/voters")); } catch (e) { return alert(e.message); }
+      const colors = ["var(--white)", "#c9a86a", "#8f7a50", "var(--grey)", "#5a5a5a", "var(--border)"];
+      const card = (title, ...kids) => h("section", {}, h("h3", { textContent: title }), ...kids);
+      const bars = rows => { const max = Math.max(1, ...rows.map(r => r[1])); return h("div", {}, rows.map(([text, v]) =>
+        h("div", { className: "kma-hbar" }, h("span", { textContent: text }), h("i", {}, h("u", { style: `width:${v / max * 100}%` })), h("b", { textContent: v })))); };
+      const days = {};
+      [...voters].reverse().forEach(v => { const d = new Date(v.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" }); days[d] = (days[d] || 0) + 1; });
+      const cats = c.categories.filter(k => k.nominees.length).map(k => {
+        const rows = k.nominees.map(n => [n.name, voters.filter(v => v.picks[k.id] === n.id).length]).sort((a, b) => b[1] - a[1]);
+        return { name: k.name, rows, sum: rows.reduce((a, r) => a + r[1], 0) };
+      });
+      const pie = ({ name, rows, sum }) => {
+        const top = rows.slice(0, 5).filter(r => r[1]), other = sum - top.reduce((a, r) => a + r[1], 0);
+        if (other) top.push(["Others", other]);
+        let at = 0;
+        const stops = top.map((r, i) => `${colors[i]} ${at}% ${at += r[1] / sum * 100}%`).join(",");
+        return card(name, sum ? h("div", { className: "kma-pie", style: `background:conic-gradient(${stops})` }, h("span", { textContent: sum })) : h("p", { textContent: "No votes yet." }),
+          ...top.map((r, i) => h("div", { className: "kma-key" }, h("i", { style: `background:${colors[i]}` }), h("span", { textContent: r[0] }), h("b", { textContent: Math.round(r[1] / sum * 100) + "%" }))));
+      };
+      const list = h("div", { className: "kma-voters" }, voters.slice(0, 200).map((v, i) =>
+        h("details", {}, h("summary", {}, h("b", { textContent: "Ballot #" + (voters.length - i) }), h("small", { textContent: new Date(v.created_at).toLocaleString("en-IN") })),
+          ...c.categories.filter(k => v.picks[k.id]).map(k => h("p", { textContent: k.name + ": " + (k.nominees.find(n => n.id === v.picks[k.id])?.name || "Removed nominee") })))));
+      const exportVoters = () => {
+        const cell = v => '"' + String(v || "").replace(/^[=+\-@]/, "'$&").replace(/"/g, '""') + '"';
+        const rows = [["Voted at", ...c.categories.map(k => k.name)], ...voters.map(v => [v.created_at, ...c.categories.map(k => k.nominees.find(n => n.id === v.picks[k.id])?.name)])];
+        const blob = new Blob(["\ufeff" + rows.map(r => r.map(cell).join(",")).join("\n")], { type: "text/csv" });
+        h("a", { href: URL.createObjectURL(blob), download: "kfs-awards-ballots.csv" }).click();
+      };
+      const average = voters.length ? (voters.reduce((a, v) => a + Object.keys(v.picks).length, 0) / voters.length).toFixed(1) : 0;
+      stats.replaceChildren(
+        h("div", { className: "kma-tiles" }, [["Ballots", voters.length], ["Today", voters.filter(v => new Date(v.created_at).toDateString() === new Date().toDateString()).length], ["Avg. categories picked", average]]
+          .map(([t, v]) => h("section", {}, h("small", { textContent: t }), h("strong", { textContent: v })))),
+        h("div", { className: "kma-charts" }, card("Votes per day", bars(Object.entries(days))), card("Turnout by category", bars(cats.map(k => [k.name, k.sum]))), cats.map(pie)),
+        card("All ballots", h("div", { className: "kma-row" }, btn("Download ballots", exportVoters)), list));
+    };
     const draw = () => {
       const local = c.end ? new Date(Date.parse(c.end) - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 16) : "";
       root.replaceChildren(h("h2", { textContent: "Awards admin · " + c.results.total + " ballots" }),
+        h("div", { className: "kma-row" }, btn("Show charts and ballots", analytics, "solid")), stats,
         h("p", { textContent: "Results date (shown to voters)" }), h("input", { type: "date", value: c.resultsAt || "", onchange: e => c.resultsAt = e.target.value || null }),
       h("p", { textContent: "Voting ends" }), h("input", { type: "datetime-local", value: local, onchange: e => c.end = e.target.value ? new Date(e.target.value).toISOString() : null }),
         h("label", { className: "kma-row" }, h("input", { type: "checkbox", checked: c.announced, style: "width:auto", onchange: e => c.announced = e.target.checked }), "Announce winners (public)"),
