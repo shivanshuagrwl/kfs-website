@@ -272,6 +272,7 @@ async function refreshAdminToken() {
 // ── NAVIGATION ──
 // Per-section title/description. Keep in sync with SEO_PAGES in server.js.
 const KFS_PAGE_META = {
+  kfsmovieawards: { title: 'KFS Movie Awards — Vote for Your Favourite Films', description: 'Vote in the KFS Movie Awards by KIIT Film Society: pick your favourite films, performances, anime and the KFS Gem of the Year.' },
   home:     { title: 'KIIT Film Society (KFS) — Official Website', description: 'KIIT Film Society (KFS) is the official student-run film society of KIIT University, Bhubaneswar. Short films, screenings, events, blogs and creative collaboration.' },
   movies:   { title: 'Films — KIIT Film Society (KFS)', description: 'Watch films and student productions made by KIIT Film Society (KFS), KIIT University, Bhubaneswar — with cast and crew credits.' },
   events:   { title: 'Events, Screenings & Workshops — KIIT Film Society (KFS)', description: 'Upcoming and past events and screenings by KIIT Film Society (KFS) at KIIT University, Bhubaneswar — with registration and event summaries.' },
@@ -3116,6 +3117,8 @@ function showAdminPanel() {
   const lastEl = document.getElementById('sidebar-last-login');
   if (nameEl) nameEl.textContent = currentAdminName || 'Admin';
   if (roleEl) roleEl.textContent = currentAdminRole === 'master' ? 'Master' : 'Admin';
+  const awardsItem = document.querySelector('[data-section="awards"]');
+  if (awardsItem) awardsItem.style.display = currentAdminRole === 'master' ? '' : 'none';
   if (lastEl) {
     const raw = localStorage.getItem('kfs_last_login');
     if (raw) {
@@ -3433,6 +3436,7 @@ function showAdminSection(name) {
 }
 
 async function loadAdminData(name) {
+  if (name==='awards') { loadAwards(true); return; }
   if (name==='themes') { loadThemes(); return; }
   if (name==='scanner') { loadScannerSection(); return; }
   if (name==='attendance') { loadAttendanceSection(); return; }
@@ -20365,7 +20369,9 @@ function closeComingSoon() {
 
 // ── KFS MOVIE AWARDS ────────────────────────────────────────
 async function loadAwards(editing) {
-  const root = document.getElementById('kma');
+  const root = document.getElementById(editing ? 'kma-admin' : 'kma');
+  root.style.colorScheme = localStorage.getItem('kfs_theme') === 'light' ? 'light' : 'dark';
+  let moved = false;
   const h = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.flat().filter(Boolean)); return e; };
   const btn = (text, onclick, cls = '') => h('button', { type: 'button', className: 'kma-btn ' + cls, textContent: text, onclick });
   const api = async (url, opt = {}) => {
@@ -20379,11 +20385,42 @@ async function loadAwards(editing) {
   const art = n => n.img ? h('img', { src: n.img, alt: '' }) : h('span', { className: 'kma-ph', textContent: (n.name || '?')[0] });
   const label = (n, extra) => h('div', {}, h('b', { textContent: n.name }), h('small', { textContent: extra ?? n.sub ?? '' }));
   const master = () => adminToken && currentAdminRole === 'master';
-  const show = (...kids) => root.replaceChildren(...kids.flat().filter(Boolean), master() && !editing ? btn('Manage awards', () => loadAwards(true)) : '');
+  const show = (...kids) => root.replaceChildren(...kids.flat().filter(Boolean));
   const note = text => show(h('p', { className: 'kma-note', textContent: text }));
+
+  const day = d => new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' });
+  const link = 'https://kiitfilmsociety.in/kfsmovieawards', message = 'I just voted in the KFS Movie Awards. Cast your vote too!';
+  const whatsapp = () => window.open('https://wa.me/?text=' + encodeURIComponent(message + ' ' + link), '_blank', 'noopener');
+  const share = async () => {
+    try {
+      if (navigator.share) await navigator.share({ title: 'KFS Movie Awards', text: message, url: link });
+      else { await navigator.clipboard.writeText(link); alert('Link copied'); }
+    } catch {}
+  };
+  const shareRow = () => h('div', { className: 'kma-row' }, btn('Share on WhatsApp', whatsapp, 'solid'), btn('More options', share));
+  const resultsText = c => c.resultsAt ? 'Results on ' + day(c.resultsAt) + '.' : 'Results date will be announced soon.';
+  function thanks(c) {
+    const d = h('dialog', { className: 'kma-modal' }, h('h2', { textContent: 'Thank you for voting' }),
+      h('p', { textContent: 'Your ballot is in. ' + resultsText(c) }), shareRow(), btn('Close', () => d.close()));
+    d.addEventListener('close', () => d.remove());
+    document.body.append(d);
+    d.showModal();
+  }
 
   async function vote() {
     const c = await api('/api/awards'), picks = {}, cats = c.categories.filter(k => k.nominees.length);
+    const go = document.getElementById('kma-go'), cd = document.getElementById('kma-cd');
+    go.textContent = c.results ? 'See the winners' : c.open && !c.voted ? 'Cast your vote' : 'Voting status';
+    go.onclick = () => root.scrollIntoView({ behavior: 'smooth' });
+    clearInterval(window._kmaTimer);
+    const tick = () => {
+      let s = Math.max(0, Math.floor((Date.parse(c.end) - Date.now()) / 1000));
+      cd.replaceChildren(...[['days', 86400], ['hrs', 3600], ['min', 60], ['sec', 1]].map(([unit, size]) => {
+        const v = Math.floor(s / size); s %= size;
+        return h('div', {}, h('b', { textContent: String(v).padStart(2, '0') }), h('small', { textContent: unit }));
+      }));
+    };
+    if (c.open) { tick(); window._kmaTimer = setInterval(tick, 1000); } else cd.replaceChildren();
     if (c.results) {
       return show(cats.map(k => {
         const v = n => c.results.t[n.id] || 0, sum = k.nominees.reduce((a, n) => a + v(n), 0), top = Math.max(...k.nominees.map(v));
@@ -20391,7 +20428,7 @@ async function loadAwards(editing) {
           h('article', { className: 'kma-card' + (top && v(n) === top ? ' on' : '') }, art(n), label(n, sum ? Math.round(v(n) / sum * 100) + '%' : 'No votes')))));
       }));
     }
-    if (c.voted) return note('Your ballot is in. Winners will be announced here.');
+    if (c.voted) return show(h('p', { className: 'kma-note', textContent: 'Your ballot is in. ' + resultsText(c) }), shareRow());
     if (!c.open || !cats.length) return note(c.open ? 'Nominees are coming soon.' : c.end ? 'Voting has closed. Winners will be announced soon.' : 'Voting opens soon.');
     // One category at a time, then a review screen
     let i = 0;
@@ -20415,12 +20452,13 @@ async function loadAwards(editing) {
       show(bar, h('div', { className: 'kma-step' }, h('small', { textContent: done ? n + ' of ' + cats.length + ' picked' : (i + 1) + ' / ' + cats.length }),
         h('h2', { textContent: done ? 'Review your ballot' : k.name }), body),
         h('div', { className: 'kma-bar' }, i ? btn('Back', () => { i--; step(); }) : h('span'), next));
-      root.scrollIntoView();
+      if (moved) root.scrollIntoView();
+      moved = true;
     };
     async function submit(e) {
       if (!confirm('Submit your ballot? You can’t change it later.')) return;
       e.target.disabled = true;
-      try { await api('/api/awards/vote', { method: 'POST', json: { picks } }); await vote(); }
+      try { await api('/api/awards/vote', { method: 'POST', json: { picks } }); await vote(); thanks(c); }
       catch (x) { alert(x.message); e.target.disabled = false; }
     }
     step();
@@ -20433,10 +20471,11 @@ async function loadAwards(editing) {
     const draw = () => {
       const local = c.end ? new Date(Date.parse(c.end) - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 16) : "";
       root.replaceChildren(h("h2", { textContent: "Awards admin · " + c.results.total + " ballots" }),
-        h("p", { textContent: "Voting ends" }), h("input", { type: "datetime-local", value: local, onchange: e => c.end = e.target.value ? new Date(e.target.value).toISOString() : null }),
+        h("p", { textContent: "Results date (shown to voters)" }), h("input", { type: "date", value: c.resultsAt || "", onchange: e => c.resultsAt = e.target.value || null }),
+      h("p", { textContent: "Voting ends" }), h("input", { type: "datetime-local", value: local, onchange: e => c.end = e.target.value ? new Date(e.target.value).toISOString() : null }),
         h("label", { className: "kma-row" }, h("input", { type: "checkbox", checked: c.announced, style: "width:auto", onchange: e => c.announced = e.target.checked }), "Announce winners (public)"),
         h("div", { className: "kma-row" }, btn("Add category", () => { c.categories.push({ id: id(), name: "", nominees: [] }); draw(); }),
-          !c.categories.length && btn("Load default categories", () => { c.categories = defaults.map(name => ({ id: id(), name, nominees: [] })); draw(); }), btn("Save all", save, "solid"), btn("Back to voting", () => loadAwards())),
+          !c.categories.length && btn("Load default categories", () => { c.categories = defaults.map(name => ({ id: id(), name, nominees: [] })); draw(); }), btn("Save all", save, "solid")),
         ...c.categories.map((k, i) => h("div", { style: "margin-top:40px" },
           h("div", { className: "kma-row" }, field(k, "name", "Category name"), btn("Add nominee", () => { k.nominees.push({ id: id() }); draw(); }),
             btn("Delete category", () => { if (confirm("Delete category?")) { c.categories.splice(i, 1); draw(); } })),
@@ -20451,5 +20490,5 @@ async function loadAwards(editing) {
     draw();
   }
   
-  try { await (editing && master() ? manage() : vote()); } catch (e) { note(e.message); }
+  try { await (!editing ? vote() : master() ? manage() : note('Only the master admin can manage awards.')); } catch (e) { note(e.message); }
 }
