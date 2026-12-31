@@ -2557,6 +2557,67 @@ function csrfProtectAdmin(req, res, next) {
 app.use("/api/admin", csrfProtectAdmin);
 app.use("/api/master", csrfProtect);
 
+// ── KFS MOVIE AWARDS ──  Run once in Supabase SQL editor:
+//   create table awards_config (id int primary key, data jsonb not null);
+//   create table awards_votes (device_id text primary key, picks jsonb not null, created_at timestamptz default now());
+//   alter table awards_config enable row level security;
+//   alter table awards_votes enable row level security;
+{
+  const awardsUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8e6 } });
+  const load = async () => {
+    const { data, error } = await supabase.from("awards_config").select("data").eq("id", 1).maybeSingle();
+    if (error) throw error;
+    return data?.data || { categories: [], end: null, announced: false };
+  };
+  const isOpen = c => !c.announced && !!c.end && Date.now() < Date.parse(c.end);
+  const wrap = f => (req, res) => f(req, res).catch(e => { console.error("[awards]", e.message); res.status(500).json({ error: "Something went wrong. Try again." }); });
+  const device = (req, res) => {
+    let id = req.cookies?.kfs_device;
+    if (!/^[\w-]{36}$/.test(id || "")) id = crypto.randomUUID();
+    res.cookie("kfs_device", id, { httpOnly: true, sameSite: "lax", secure: req.secure, maxAge: 31536e6 });
+    return id;
+  };
+  const tally = async () => {
+    const t = {}; let total = 0;
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await supabase.from("awards_votes").select("picks").order("device_id").range(from, from + 999);
+      if (error) throw error;
+      data.forEach(v => Object.values(v.picks).forEach(n => t[n] = (t[n] || 0) + 1));
+      total += data.length;
+      if (data.length < 1000) return { t, total };
+    }
+  };
+  app.get("/api/awards", wrap(async (req, res) => {
+    const c = await load();
+    const { data, error } = await supabase.from("awards_votes").select("device_id").eq("device_id", device(req, res)).maybeSingle();
+    if (error) throw error;
+    res.json({ ...c, open: isOpen(c), voted: !!data, results: c.announced ? await tally() : null });
+  }));
+  app.post("/api/awards/vote", csrfProtect, wrap(async (req, res) => {
+    const c = await load();
+    if (!isOpen(c)) return res.status(403).json({ error: "Voting is closed." });
+    const picks = {};
+    c.categories.forEach(k => { const p = req.body.picks?.[k.id]; if (k.nominees.some(n => n.id === p)) picks[k.id] = p; });
+    if (!Object.keys(picks).length) return res.status(400).json({ error: "Pick at least one nominee." });
+    const { error } = await supabase.from("awards_votes").insert({ device_id: device(req, res), picks });
+    if (error?.code === "23505") return res.status(409).json({ error: "This device has already voted." });
+    if (error) throw error;
+    res.json({ ok: true });
+  }));
+  app.get("/api/admin/awards", masterMiddleware, wrap(async (req, res) => res.json({ ...await load(), results: await tally() })));
+  app.put("/api/admin/awards", masterMiddleware, wrap(async (req, res) => {
+    const { categories, end, announced } = req.body;
+    if (!Array.isArray(categories)) return res.status(400).json({ error: "Bad data" });
+    const { error } = await supabase.from("awards_config").upsert({ id: 1, data: { categories, end, announced: !!announced } });
+    if (error) throw error;
+    res.json({ ok: true });
+  }));
+  app.post("/api/admin/awards/image", masterMiddleware, awardsUpload.single("image"), wrap(async (req, res) => {
+    const buf = await sharp(req.file.buffer).rotate().resize(800, 1000, { fit: "cover" }).webp({ quality: 82 }).toBuffer();
+    cloudinary.uploader.upload_stream({ folder: "kfs-media/awards" }, (e, r) => e ? res.status(500).json({ error: "Upload failed" }) : res.json({ url: r.secure_url })).end(buf);
+  }));
+}
+
 // ── Responses Pro: unified dataset, live shareable sheet, ticket reconcile ───
 
 // ── Sheet engine (served at /sheet-view.js; used by admin Live Sheet + public /sheet/<token>) ──
@@ -12024,7 +12085,7 @@ app.get(["/", "/movies", "/events", "/blog", "/members", "/aboutus"], async (req
 // which is exactly what Search Console reports as "Alternate page with proper
 // canonical tag" and "Soft 404".
 const SPA_PUBLIC_ROUTES = new Set([
-  "/collaborate", "/credits", "/donations", "/leaderboard", "/wrapped",
+  "/kfsmovieawards", "/collaborate", "/credits", "/donations", "/leaderboard", "/wrapped",
 ]);
 function serveSpaShell(req, res, { status = 200, noindex = false, title } = {}) {
   try {
