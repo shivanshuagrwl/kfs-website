@@ -20413,8 +20413,52 @@ async function loadAwards(editing) {
     line.replaceChildren(...[...line.textContent].map((ch, j) => h('em', { textContent: ch === ' ' ? '\u00a0' : ch, style: `animation-delay:${.5 + row * .25 + j * .045}s` })));
   });
 
+  // Ticker-tape burst and percentage count-up for a revealed winner
+  function celebrate(card) {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const num = card.querySelector('strong'), end = parseInt(num.textContent), t0 = performance.now();
+    const count = t => { const p = Math.min(1, Math.max(0, (t - t0 - 500) / 1100)); num.textContent = Math.round(end * (1 - (1 - p) ** 3)) + '%'; if (p < 1) requestAnimationFrame(count); };
+    requestAnimationFrame(count);
+    setTimeout(() => {
+      const r = card.getBoundingClientRect();
+      if (!r.width) return;
+      const box = h('div', { className: 'kma-burst', ariaHidden: 'true' });
+      document.body.append(box);
+      const colors = ['var(--white)', '#c9a86a', '#e8d9b5', 'var(--grey)'];
+      for (let i = 0; i < 90; i++) {
+        const bit = h('i'), x = r.left + r.width / 2, y = r.top + r.height * .35;
+        const dx = (Math.random() - .5) * Math.min(innerWidth, 700), up = 80 + Math.random() * 240, spin = Math.random() * 900 - 450;
+        bit.style.background = colors[i % 4];
+        box.append(bit);
+        bit.animate([
+          { transform: `translate(${x}px,${y}px) rotateX(0deg) rotate(0deg)`, opacity: 1, easing: 'cubic-bezier(.2,.7,.4,1)' },
+          { transform: `translate(${x + dx * .7}px,${y - up}px) rotateX(${spin}deg) rotate(${spin / 2}deg)`, opacity: 1, offset: .3, easing: 'cubic-bezier(.45,0,.8,.6)' },
+          { transform: `translate(${x + dx}px,${y + 260 + Math.random() * 200}px) rotateX(${spin * 3}deg) rotate(${spin}deg)`, opacity: 0 }
+        ], { duration: 1800 + Math.random() * 1200, fill: 'both' });
+      }
+      setTimeout(() => box.remove(), 3100);
+    }, 550);
+  }
+
+  // Tilted wall of nominee posters drifting behind the title; scroll pushes it back
+  function heroWall(cats) {
+    const hero = document.querySelector('.kma-hero');
+    const imgs = [...new Set(cats.flatMap(k => k.nominees.map(n => n.img)).filter(Boolean))].slice(0, 30);
+    if (!hero || hero.querySelector('.kma-wall') || imgs.length < 3) return;
+    const cols = Array.from({ length: 5 }, (_, c) => {
+      const set = Array.from({ length: 6 }, (_, r) => imgs[(c + r * 5) % imgs.length]);
+      return h('div', {}, h('div', {}, [...set, ...set].map(src => h('img', { src, alt: '', decoding: 'async' }))));
+    });
+    hero.prepend(h('div', { className: 'kma-wall', ariaHidden: 'true' }, h('div', {}, cols)));
+    addEventListener('scroll', () => {
+      const r = hero.getBoundingClientRect();
+      if (r.height) hero.style.setProperty('--p', Math.min(1, Math.max(0, -r.top / r.height)).toFixed(3));
+    }, { passive: true, capture: true });
+  }
+
   async function vote() {
     const c = await api('/api/awards'), picks = {}, cats = c.categories.filter(k => k.nominees.length);
+    heroWall(cats);
     const go = document.getElementById('kma-go'), cd = document.getElementById('kma-cd');
     go.textContent = c.results ? 'See the winners' : c.open && !c.voted ? 'Cast your vote' : 'Voting status';
     go.onclick = () => root.scrollIntoView({ behavior: 'smooth' });
@@ -20428,11 +20472,28 @@ async function loadAwards(editing) {
     };
     if (c.open) { tick(); window._kmaTimer = setInterval(tick, 1000); } else cd.replaceChildren();
     if (c.results) {
-      return show(cats.map(k => {
-        const v = n => c.results.t[n.id] || 0, sum = k.nominees.reduce((a, n) => a + v(n), 0), top = Math.max(...k.nominees.map(v));
-        return h('div', {}, h('h2', { textContent: k.name }), h('div', { className: 'kma-grid' }, [...k.nominees].sort((a, b) => v(b) - v(a)).map(n =>
-          h('article', { className: 'kma-card' + (top && v(n) === top ? ' on' : '') }, art(n), label(n, sum ? Math.round(v(n) / sum * 100) + '%' : 'No votes')))));
-      }));
+      const secs = cats.map((k, i) => {
+        const v = n => c.results.t[n.id] || 0, sum = k.nominees.reduce((a, n) => a + v(n), 0);
+        const sorted = [...k.nominees].sort((a, b) => v(b) - v(a)), top = v(sorted[0]), pct = n => sum ? Math.round(v(n) / sum * 100) : 0;
+        const wins = sorted.filter(n => top && v(n) === top), rest = sorted.filter(n => !wins.includes(n));
+        return h('section', { className: 'kma-res' },
+          h('header', {}, h('small', { textContent: String(i + 1).padStart(2, '0') }), h('h2', { textContent: k.name })),
+          h('div', { className: 'kma-wins' }, wins.length ? wins.map(n => h('article', { className: 'kma-win' }, art(n),
+            h('div', {}, h('small', { textContent: wins.length > 1 ? 'Joint winner' : 'Winner' }), h('h3', { textContent: n.name }),
+              h('p', { textContent: tidy(n.sub) }), h('strong', { textContent: pct(n) + '%' })))) : h('p', { textContent: 'No votes yet.' })),
+          h('ol', { className: 'kma-rest' }, rest.map((n, j) => h('li', { style: `--i:${Math.min(j, 8)}` },
+            h('span', { textContent: n.name }), h('b', { textContent: pct(n) + '%' })))));
+      });
+      show(secs);
+      window._kmaSeen?.disconnect();
+      window._kmaSeen = new IntersectionObserver(list => list.forEach(e => {
+        if (!e.isIntersecting) return;
+        window._kmaSeen.unobserve(e.target);
+        e.target.classList.add('in');
+        e.target.querySelectorAll('.kma-win').forEach(celebrate);
+      }), { threshold: 0, rootMargin: '0px 0px -30% 0px' });
+      secs.forEach(x => window._kmaSeen.observe(x));
+      return;
     }
     if (c.voted) return show(h('p', { className: 'kma-note', textContent: 'Your ballot is in. ' + resultsText(c) }), shareRow());
     if (!c.open || !cats.length) return note(c.open ? 'Nominees are coming soon.' : c.end ? 'Voting has closed. Winners will be announced soon.' : 'Voting opens soon.');
@@ -20443,6 +20504,14 @@ async function loadAwards(editing) {
       const bar = h('div', { className: 'kma-progress' }, h('span', { style: `transform:scaleX(${i / cats.length})` }));
       const next = done ? btn('Submit ballot', submit, 'solid') : btn(picks[k.id] ? 'Next' : 'Skip', () => { i++; step(); }, 'solid');
       if (done) next.disabled = !n;
+      const pick = h('div', { className: 'kma-pick', ariaLive: 'polite' });
+      const paint = () => {
+        const x = !done && k.nominees.find(y => y.id === picks[k.id]);
+        pick.replaceChildren(...[x && x.img && h('img', { src: x.img, alt: '' }),
+          h('div', {}, h('small', { textContent: done ? 'Your ballot' : x ? 'You chose' : 'Your choice' }),
+            h('b', { textContent: done ? n + ' of ' + cats.length + ' picked' : x ? x.name : 'Tap a nominee' }))].filter(Boolean));
+      };
+      paint();
       let body;
       if (done) body = h('div', { className: 'kma-review' }, cats.map((cat, j) => h('button', { type: 'button', onclick: () => { i = j; step(); } },
         h('small', { textContent: cat.name }), h('b', { textContent: cat.nominees.find(x => x.id === picks[cat.id])?.name || 'Skipped' }))));
@@ -20452,12 +20521,13 @@ async function loadAwards(editing) {
           picks[k.id] = k.nominees[j].id;
           cards.forEach(y => { y.classList.toggle('on', y === el); y.ariaPressed = String(y === el); });
           next.textContent = 'Next';
+          paint();
         });
         body = h('div', { className: 'kma-grid' }, cards);
       }
       show(bar, h('div', { className: 'kma-step' }, h('small', { textContent: done ? n + ' of ' + cats.length + ' picked' : (i + 1) + ' / ' + cats.length }),
         h('h2', { textContent: done ? 'Review your ballot' : k.name }), body),
-        h('div', { className: 'kma-bar' }, i ? btn('Back', () => { i--; step(); }) : h('span'), next));
+        h('div', { className: 'kma-bar' }, i ? btn('Back', () => { i--; step(); }) : null, pick, next));
       if (moved) root.scrollIntoView();
       moved = true;
     };
@@ -20526,7 +20596,7 @@ async function loadAwards(editing) {
     };
     const field = (o, key, placeholder) => h("input", { value: o[key] || "", placeholder, oninput: e => o[key] = e.target.value });
     const save = async () => { try { await api("/api/admin/awards", { method: "PUT", json: c }); alert("Saved"); } catch (e) { alert(e.message); } };
-    const defaults = ["Best Picture", "Best Film - India", "Best Film - International", "Best Director", "Best Director - India", "Best Director - International", "Best Actor", "Best Actor - India", "Best Actor - International", "Best Actress", "Best Actress - India", "Best Actress - International", "Best Original Screenplay", "Best Adapted Screenplay", "Best Animated Feature", "Best Documentary", "Best Supporting Actor", "Best Supporting Actress", "Best Score", "Best Anime", "Best Indie Film"];
+    const defaults = ["Best Picture", "Best Film - India", "Best Film - International", "Best Director", "Best Director - India", "Best Director - International", "Best Actor", "Best Actor - India", "Best Actor - International", "Best Actress", "Best Actress - India", "Best Actress - International", "Best Original Screenplay", "Best Adapted Screenplay", "Best Animated Feature", "Best Documentary", "Best Supporting Actor", "Best Supporting Actress", "Best Score", "Best Anime", "Best Indie Film", "KFS Gem of the Year"];
   const addFilms = async k => {
     const year = prompt("Add KFS films released in which year?", new Date().getFullYear());
     if (!year) return;
