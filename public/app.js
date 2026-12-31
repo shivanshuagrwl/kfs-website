@@ -20675,15 +20675,117 @@ async function loadAwards(editing) {
 }
 
 
+/* KFS listen player. const p = KFSPlayer(); p.load(manifest, title); p.reset() */
+window.KFSPlayer = function () {
+  const P = {
+    play: "M240,128a15.74,15.74,0,0,1-7.6,13.51L88.32,229.65a16,16,0,0,1-16.2.3A15.86,15.86,0,0,1,64,216.13V39.87a15.86,15.86,0,0,1,8.12-13.82,16,16,0,0,1,16.2.3L232.4,114.49A15.74,15.74,0,0,1,240,128Z",
+    pause: "M216,48V208a16,16,0,0,1-16,16H160a16,16,0,0,1-16-16V48a16,16,0,0,1,16-16h40A16,16,0,0,1,216,48ZM96,32H56A16,16,0,0,0,40,48V208a16,16,0,0,0,16,16H96a16,16,0,0,0,16-16V48A16,16,0,0,0,96,32Z",
+    back: "M208,47.88V208.12a16,16,0,0,1-24.43,13.43L64,146.77V216a8,8,0,0,1-16,0V40a8,8,0,0,1,16,0v69.23L183.57,34.45A15.95,15.95,0,0,1,208,47.88Z",
+    next: "M208,40V216a8,8,0,0,1-16,0V146.77L72.43,221.55A15.95,15.95,0,0,1,48,208.12V47.88A15.95,15.95,0,0,1,72.43,34.45L192,109.23V40a8,8,0,0,1,16,0Z",
+    x: "M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z",
+    ear: "M232,128v56a24,24,0,0,1-24,24H192a24,24,0,0,1-24-24V144a24,24,0,0,1,24-24h23.65a87.71,87.71,0,0,0-87-80H128a88,88,0,0,0-87.64,80H64a24,24,0,0,1,24,24v40a24,24,0,0,1-24,24H48a24,24,0,0,1-24-24V128A104.11,104.11,0,0,1,201.89,54.66,103.41,103.41,0,0,1,232,128Z" };
+  const svg = (n) => `<svg viewBox="0 0 256 256" aria-hidden="true"><path d="${P[n]}"/></svg>`;
+  const NOTE = { Heart: "Warm, American", Bella: "Lively, American", Emma: "Calm, British", Michael: "Deep, male" };
+  const a = new Audio(), fab = document.createElement("button"), kp = document.createElement("div");
+  fab.className = "kp-fab"; fab.hidden = true; fab.setAttribute("aria-label", "Listen to this post");
+  fab.innerHTML = `<svg class="ring" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="22.5" pathLength="100"/></svg>${svg("ear")}`;
+  kp.className = "kp"; kp.hidden = true; kp.setAttribute("role", "region"); kp.setAttribute("aria-label", "Listen to this post");
+  kp.innerHTML = `<div class="kp-menu"><div><div class="kp-list" role="group" aria-label="Voice"><i class="hl"></i></div></div></div>
+    <div class="kp-g kp-head"><div class="meta"><b class="title"></b><small class="who"></small></div><div class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i></div><button class="x" aria-label="Close">${svg("x")}</button></div>
+    <div class="kp-seek"><span class="t0">0:00</span><div class="track" role="slider" tabindex="0" aria-label="Seek"><div><i></i></div></div><span class="t1">0:00</span></div>
+    <div class="kp-g kp-ctl"><button class="voice" aria-expanded="false"></button><button class="back" aria-label="Back 10 seconds">${svg("back")}</button><button class="play"></button><button class="fwd" aria-label="Forward 10 seconds">${svg("next")}</button><button class="rate" aria-label="Speed"><span>1×</span></button></div>`;
+  document.body.append(fab, kp);
+  const q = (s) => kp.querySelector(s);
+  const track = q(".track"), list = q(".kp-list"), menu = q(".kp-menu"), playBtn = q(".play"), ring = fab.querySelector("circle");
+  let man, cur = "Heart", rate = 1, title = "", raf;
+  const calm = matchMedia("(prefers-reduced-motion: reduce)");
+  const data = () => man.v[cur], dur = () => a.duration || data()?.secs || 1;
+  const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+  function paint() {
+    if (!man) return;
+    const t = a.currentTime, f = Math.min(1, t / dur());
+    track.style.setProperty("--p", f); ring.style.strokeDashoffset = 100 - f * 100;
+    q(".t0").textContent = fmt(t); q(".t1").textContent = fmt(dur());
+    track.setAttribute("aria-valuemin", 0); track.setAttribute("aria-valuemax", Math.round(dur())); track.setAttribute("aria-valuenow", Math.round(t)); track.setAttribute("aria-valuetext", fmt(t));
+  }
+  function frame() { paint(); if (!a.paused) raf = requestAnimationFrame(frame); }
+  function icons() {
+    const on = !a.paused; kp.classList.toggle("on", on); fab.classList.toggle("on", on);
+    playBtn.innerHTML = svg(on ? "pause" : "play"); playBtn.setAttribute("aria-label", on ? "Pause" : "Play");
+  }
+  const play = () => a.play().catch(() => icons());
+  const seek = (t) => { a.currentTime = Math.min(dur() - 0.05, Math.max(0, t)); paint(); };
+
+  /* the pill grows out of the round button and folds back into it */
+  function morph(opening) {
+    const f = fab.getBoundingClientRect(), k = kp.getBoundingClientRect();
+    const small = { clipPath: `inset(${k.height - f.height}px ${k.width - f.width}px 0px 0px round 24px)`, transform: `translate(${f.left - k.left}px, ${f.bottom - k.bottom}px)` };
+    const big = { clipPath: "inset(0px 0px 0px 0px round 32px)", transform: "translate(0px, 0px)" };
+    return kp.animate(opening ? [small, big] : [big, small], { duration: calm.matches ? 1 : opening ? 620 : 340, easing: opening ? getComputedStyle(kp).getPropertyValue("--soft-spring").trim() : "cubic-bezier(.4,0,.2,1)" });
+  }
+  function open() { kp.hidden = false; morph(true); fab.classList.add("gone"); paint(); }
+  function close() { setMenu(false); const m = morph(false); m.onfinish = () => { kp.hidden = true; fab.classList.remove("gone"); }; }
+  function setMenu(on) { menu.classList.toggle("open", on); list.inert = !on; q(".voice").setAttribute("aria-expanded", on); }
+
+  function skin() {
+    const names = Object.keys(man.v);
+    q(".who").textContent = `${cur}, ${NOTE[cur] || ""}`;
+    q(".voice").textContent = cur;
+    list.querySelector(".hl").style.translate = `0 ${names.indexOf(cur) * 48}px`;
+    list.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.n === cur));
+  }
+  /* switching voice keeps your place: same sentence, same point inside it */
+  function setVoice(name, autoplay) {
+    let i = 0, part = 0, t = a.currentTime;
+    const old = a.src && data().cues, frac = a.src ? t / dur() : 0;
+    if (old) { while (i < old.length - 1 && t >= old[i + 1][0]) i++; part = Math.min(1, Math.max(0, (t - old[i][0]) / (old[i][1] - old[i][0]))); }
+    cur = name; a.src = data().url; a.defaultPlaybackRate = a.playbackRate = rate;
+    a.onloadedmetadata = () => { const c = old && data().cues?.[i]; if (t) a.currentTime = c ? c[0] + part * (c[1] - c[0]) : frac * a.duration; paint(); };
+    skin(); if (autoplay) play(); icons();
+  }
+
+  a.onplay = () => { icons(); cancelAnimationFrame(raf); frame();
+    if (!navigator.mediaSession) return;
+    navigator.mediaSession.metadata = new MediaMetadata({ title, artist: "KIIT Film Society" });
+    for (const [k, f] of [["play", play], ["pause", () => a.pause()], ["seekbackward", () => seek(a.currentTime - 10)], ["seekforward", () => seek(a.currentTime + 10)], ["seekto", (e) => seek(e.seekTime)]]) try { navigator.mediaSession.setActionHandler(k, f); } catch {} };
+  a.onpause = () => { icons(); paint(); };
+  a.ontimeupdate = paint;
+  fab.onclick = () => { open(); if (a.paused) play(); };
+  playBtn.onclick = () => a.paused ? play() : a.pause();
+  q(".x").onclick = close;
+  q(".voice").onclick = () => setMenu(!menu.classList.contains("open"));
+  q(".back").onclick = () => seek(a.currentTime - 10); q(".fwd").onclick = () => seek(a.currentTime + 10);
+  q(".rate").onclick = () => { const r = [1, 1.25, 1.5, 0.85]; rate = r[(r.indexOf(rate) + 1) % 4]; a.defaultPlaybackRate = a.playbackRate = rate; q(".rate").innerHTML = `<span>${rate}×</span>`; };
+  const drag = (e) => { const r = track.getBoundingClientRect(); seek((e.clientX - r.left) / r.width * dur()); };
+  track.onpointerdown = (e) => { track.setPointerCapture(e.pointerId); track.classList.add("drag"); drag(e); track.onpointermove = drag; };
+  track.onpointerup = track.onpointercancel = () => { track.onpointermove = null; track.classList.remove("drag"); };
+  track.onkeydown = (e) => { const d = { ArrowLeft: -5, ArrowRight: 5 }[e.key]; if (d) { e.preventDefault(); seek(a.currentTime + d); } };
+  kp.onkeydown = (e) => { if (e.key === "Escape") menu.classList.contains("open") ? setMenu(false) : close(); };
+  setMenu(false); icons();
+
+  return {
+    load(manifest, name) {
+      man = manifest; title = name; q(".title").textContent = name;
+      list.querySelectorAll("button").forEach((b) => b.remove());
+      list.append(...Object.keys(man.v).map((n, i) => { const b = document.createElement("button"), s = document.createElement("span"), m = document.createElement("small"); b.dataset.n = n; b.style.setProperty("--i", i); s.textContent = n; m.textContent = NOTE[n] || ""; b.append(s, m); b.onclick = () => { setVoice(n, true); setTimeout(() => setMenu(false), 260); }; return b; }));
+      a.removeAttribute("src"); setVoice(man.v[cur] ? cur : Object.keys(man.v)[0]);
+      fab.hidden = false; paint();
+    },
+    reset() { a.pause(); a.removeAttribute("src"); man = null; setMenu(false); kp.hidden = true; fab.hidden = true; fab.classList.remove("gone"); }
+  };
+};
+
 // ── BLOG READER: listen, like/dislike, comments, moderation ──
 (() => {
 const I = { play: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M240,128a15.74,15.74,0,0,1-7.6,13.51L88.32,229.65a16,16,0,0,1-16.2.3A15.86,15.86,0,0,1,64,216.13V39.87a15.86,15.86,0,0,1,8.12-13.82,16,16,0,0,1,16.2.3L232.4,114.49A15.74,15.74,0,0,1,240,128Z"/></svg>`, pause: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M216,48V208a16,16,0,0,1-16,16H160a16,16,0,0,1-16-16V48a16,16,0,0,1,16-16h40A16,16,0,0,1,216,48ZM96,32H56A16,16,0,0,0,40,48V208a16,16,0,0,0,16,16H96a16,16,0,0,0,16-16V48A16,16,0,0,0,96,32Z"/></svg>`, up: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M234,80.12A24,24,0,0,0,216,72H160V56a40,40,0,0,0-40-40,8,8,0,0,0-7.16,4.42L75.06,96H32a16,16,0,0,0-16,16v88a16,16,0,0,0,16,16H204a24,24,0,0,0,23.82-21l12-96A24,24,0,0,0,234,80.12ZM32,112H72v88H32ZM223.94,97l-12,96a8,8,0,0,1-7.94,7H88V105.89l36.71-73.43A24,24,0,0,1,144,56V80a8,8,0,0,0,8,8h64a8,8,0,0,1,7.94,9Z"/></svg>`, down: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M239.82,157l-12-96A24,24,0,0,0,204,40H32A16,16,0,0,0,16,56v88a16,16,0,0,0,16,16H75.06l37.78,75.58A8,8,0,0,0,120,240a40,40,0,0,0,40-40V184h56a24,24,0,0,0,23.82-27ZM72,144H32V56H72Zm150,21.29a7.88,7.88,0,0,1-6,2.71H152a8,8,0,0,0-8,8v24a24,24,0,0,1-19.29,23.54L88,150.11V56H204a8,8,0,0,1,7.94,7l12,96A7.87,7.87,0,0,1,222,165.29Z"/></svg>`, ear: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M232,128v56a24,24,0,0,1-24,24H192a24,24,0,0,1-24-24V144a24,24,0,0,1,24-24h23.65a87.71,87.71,0,0,0-87-80H128a88,88,0,0,0-87.64,80H64a24,24,0,0,1,24,24v40a24,24,0,0,1-24,24H48a24,24,0,0,1-24-24V128A104.11,104.11,0,0,1,201.89,54.66,103.41,103.41,0,0,1,232,128Z"/></svg>`, back: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M208,47.88V208.12a16,16,0,0,1-24.43,13.43L64,146.77V216a8,8,0,0,1-16,0V40a8,8,0,0,1,16,0v69.23L183.57,34.45A15.95,15.95,0,0,1,208,47.88Z"/></svg>`, next: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M208,40V216a8,8,0,0,1-16,0V146.77L72.43,221.55A15.95,15.95,0,0,1,48,208.12V47.88A15.95,15.95,0,0,1,72.43,34.45L192,109.23V40a8,8,0,0,1,16,0Z"/></svg>`, x: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></svg>` };
 const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html) e.innerHTML = html; return e; };
-const box = el("section", "bs"), fab = el("button", "bs-fab bs-gl", I.ear), pill = el("div", "bs-pill bs-gl"), a = new Audio();
-fab.setAttribute("aria-label", "Listen to this post");
-pill.innerHTML = `<input type="range" class="seek" value="0" aria-label="Seek"><div><select aria-label="Voice"></select><button class="back" aria-label="Back">${I.back}</button><button class="play" aria-label="Play or pause">${I.play}</button><button class="next" aria-label="Forward">${I.next}</button><button class="rate">1×</button><button class="x" aria-label="Close">${I.x}</button></div>`;
-const q = (s) => pill.querySelector(s), sel = q("select");
-let id, man, text = "", title = "", rate = 1, line = 0, speaking = false;
+const box = el("section", "bs");
+const player = KFSPlayer();
+const thumb = (o, f) => `<svg viewBox="0 0 256 256" aria-hidden="true"><path class="o" d="${o}"/><path class="f" d="${f}"/></svg>`;
+const UP = thumb("M234,80.12A24,24,0,0,0,216,72H160V56a40,40,0,0,0-40-40,8,8,0,0,0-7.16,4.42L75.06,96H32a16,16,0,0,0-16,16v88a16,16,0,0,0,16,16H204a24,24,0,0,0,23.82-21l12-96A24,24,0,0,0,234,80.12ZM32,112H72v88H32ZM223.94,97l-12,96a8,8,0,0,1-7.94,7H88V105.89l36.71-73.43A24,24,0,0,1,144,56V80a8,8,0,0,0,8,8h64a8,8,0,0,1,7.94,9Z", "M234,80.12A24,24,0,0,0,216,72H160V56a40,40,0,0,0-40-40,8,8,0,0,0-7.16,4.42L75.06,96H32a16,16,0,0,0-16,16v88a16,16,0,0,0,16,16H204a24,24,0,0,0,23.82-21l12-96A24,24,0,0,0,234,80.12ZM32,112H72v88H32Z"), DOWN = thumb("M239.82,157l-12-96A24,24,0,0,0,204,40H32A16,16,0,0,0,16,56v88a16,16,0,0,0,16,16H75.06l37.78,75.58A8,8,0,0,0,120,240a40,40,0,0,0,40-40V184h56a24,24,0,0,0,23.82-27ZM72,144H32V56H72Zm150,21.29a7.88,7.88,0,0,1-6,2.71H152a8,8,0,0,0-8,8v24a24,24,0,0,1-19.29,23.54L88,150.11V56H204a8,8,0,0,1,7.94,7l12,96A7.87,7.87,0,0,1,222,165.29Z", "M239.82,157l-12-96A24,24,0,0,0,204,40H32A16,16,0,0,0,16,56v88a16,16,0,0,0,16,16H75.06l37.78,75.58A8,8,0,0,0,120,240a40,40,0,0,0,40-40V184h56a24,24,0,0,0,23.82-27ZM72,144H32V56H72Z");
+let id, title = "";
+const saved = () => { try { return localStorage.getItem("kfs_name") || ""; } catch { return ""; } };
 const admin = () => typeof adminToken !== "undefined" && adminToken;
 async function api(url, method = "GET", body, retried) {
   const h = { "Content-Type": "application/json" };
@@ -20697,9 +20799,9 @@ async function api(url, method = "GET", body, retried) {
 }
 const btn = (label, fn) => { const b = el("button"); b.textContent = label; b.onclick = () => Promise.resolve(fn(b)).catch((e) => alert(e.message)); return b; };
 function row(c, reload) {
-  const li = el("li"), h = el("small"), p = el("p");
+  const li = el("li"), h = el("small"), p = el("p"), av = el("i"); av.textContent = c.name.slice(0, 1).toUpperCase();
   h.textContent = `${c.name} · ${new Date(c.created_at).toLocaleDateString("en-GB")}${c.reports ? ` · ${c.reports} report(s)` : ""}${c.hidden ? " · hidden" : ""}`;
-  p.textContent = c.body; li.append(h, p);
+  p.textContent = c.body; li.append(av, h, p);
   const mod = "/api/admin/blog-comments/" + c.id;
   if (admin()) li.append(btn(c.hidden ? "Restore" : "Hide", () => api(mod, "PATCH", { hidden: !c.hidden }).then(reload)), btn("Delete", () => confirm("Delete this comment?") && api(mod, "DELETE").then(reload)));
   if (admin() && c.reports && !c.hidden) li.append(btn("Dismiss reports", () => api(mod, "PATCH", { hidden: false }).then(reload)));
@@ -20707,59 +20809,40 @@ function row(c, reload) {
   return li;
 }
 async function queue() {
-  const list = box.querySelector("ul"), data = await api("/api/admin/blog-comments");
+  const list = box.querySelector("ul.q"), data = await api("/api/admin/blog-comments");
   list.replaceChildren(...data.map((c) => row(c, queue)));
   if (!data.length) list.textContent = "Nothing to review.";
 }
 async function load() {
   const mine = id, d = await api(`/api/blogs/${mine}/social`);
   if (mine !== id) return;
-  const words = text.split(/\s+/).length;
-  box.innerHTML = `<small class="time">${Math.max(1, Math.round(words / 220))} min read</small><div class="yt"><button data-v="1" aria-label="Like" aria-pressed="${d.mine === 1}">${I.up}<span>${d.likes}</span></button><button data-v="-1" aria-label="Dislike" aria-pressed="${d.mine === -1}">${I.down}</button></div><h3>Comments (${d.comments.length})</h3><form><input name="name" placeholder="Your name" maxlength="40" required><input name="body" placeholder="Add a comment…" maxlength="1000" required><button>Post</button></form><ul></ul>`;
+  const words = document.getElementById("blog-detail-body").innerText.split(/\s+/).length;
+  box.innerHTML = `<small class="time">${Math.max(1, Math.round(words / 220))} min read</small><div class="yt"><button data-v="1" aria-label="Like" aria-pressed="${d.mine === 1}">${UP}<span>${d.likes}</span></button><button data-v="-1" aria-label="Dislike" aria-pressed="${d.mine === -1}">${DOWN}</button></div><h3>Comments <em>${d.comments.length}</em></h3><form><div><input name="body" placeholder="Add a comment…" aria-label="Comment" maxlength="1000" required><button>Post</button></div><input name="name" placeholder="Your name" aria-label="Your name" maxlength="40" required></form><ul class="q"></ul><ul class="c"></ul>`;
   const likes = box.querySelectorAll(".yt button");
   likes.forEach((b) => b.onclick = async () => {
     const value = b.getAttribute("aria-pressed") === "true" ? 0 : +b.dataset.v;
+    b.classList.remove("hit"); void b.offsetWidth; b.classList.add("hit");
     try { const r = await api(`/api/blogs/${mine}/vote`, "POST", { value }); likes[0].querySelector("span").textContent = r.likes; likes.forEach((x) => x.setAttribute("aria-pressed", +x.dataset.v === r.mine)); } catch (e) { alert(e.message); }
   });
-  box.querySelector("form").onsubmit = async (e) => { e.preventDefault(); const f = e.target; try { await api(`/api/blogs/${mine}/comments`, "POST", { name: f.elements.name.value, body: f.elements.body.value }); await load(); } catch (x) { alert(x.message); } };
-  box.querySelector("ul").append(...d.comments.map((c) => row(c, load)));
+  const nf = box.querySelector("[name=name]"); nf.value = saved(); nf.classList.toggle("known", !!nf.value);
+  box.querySelector("form").onsubmit = async (e) => { e.preventDefault(); const f = e.target; try { await api(`/api/blogs/${mine}/comments`, "POST", { name: f.elements.name.value, body: f.elements.body.value }); try { localStorage.setItem("kfs_name", f.elements.name.value); } catch {} await load(); } catch (x) { alert(x.message); } };
+  box.querySelector("ul.c").append(...d.comments.map((c) => row(c, load)));
   if (admin()) box.querySelector("h3").append(btn("Review reported", queue));
-  man = await fetch(d.audio, { cache: "no-cache" }).then((r) => r.ok ? r.json() : null).catch(() => null);
+  const man = await fetch(d.audio, { cache: "no-cache" }).then((r) => r.ok ? r.json() : null).catch(() => null);
   if (mine !== id) return;
-  sel.replaceChildren(...Object.keys(man?.v || { "Device voice": 0 }).map((n) => new Option(n)));
-  q(".seek").disabled = !man;
-  if (man) { stop(); voice(); box.querySelector(".time").append(` · ${Math.ceil(man.v[sel.value].secs / 60)} min listen`); }
+  if (!man?.v) { if (admin()) box.querySelector(".time").append(" · audio not generated yet (run the blog-audio workflow)"); return; }
+  player.load(man, title);
+  const secs = Object.values(man.v)[0].secs;
+  box.querySelector(".time").append(` · ${Math.ceil(secs / 60)} min listen`);
 }
-const icon = (on) => q(".play").innerHTML = on ? I.pause : I.play;
-function voice() { const at = a.currentTime, was = !a.paused; a.src = man.v[sel.value].url; a.onloadedmetadata = () => { a.currentTime = at; a.playbackRate = rate; q(".seek").max = a.duration; if (was) a.play(); }; }
-function speak() {
-  const s = text.match(/[^.!?]+[.!?]*/g) || [];
-  speechSynthesis.cancel(); if (line >= s.length) { line = 0; speaking = false; return icon(false); }
-  const u = new SpeechSynthesisUtterance(s[line]); u.rate = rate;
-  u.onend = () => { if (speaking) { line++; speak(); } };
-  speaking = true; icon(true); speechSynthesis.speak(u);
-}
-function stop() { a.pause(); if (speaking) { speaking = false; speechSynthesis.cancel(); } icon(false); }
-function toggle() { if (man) return a.paused ? a.play() : a.pause(); speaking ? stop() : speak(); }
-function skip(n) { if (man) a.currentTime += n * 15; else { line = Math.max(0, line + n); if (speaking) { speaking = false; speak(); } } }
-a.onplay = () => { icon(true); if (!navigator.mediaSession) return; navigator.mediaSession.metadata = new MediaMetadata({ title, artist: "KFS Blog" });
-  for (const [k, f] of [["play", () => a.play()], ["pause", () => a.pause()], ["seekbackward", () => skip(-1)], ["seekforward", () => skip(1)]]) try { navigator.mediaSession.setActionHandler(k, f); } catch {} };
-a.onpause = () => icon(false); a.ontimeupdate = () => q(".seek").value = a.currentTime;
-q(".seek").oninput = (e) => a.currentTime = e.target.value;
-sel.onchange = () => man && voice();
-q(".play").onclick = toggle; q(".back").onclick = () => skip(-1); q(".next").onclick = () => skip(1);
-q(".rate").onclick = (e) => { const r = [1, 1.25, 1.5, 0.85]; rate = r[(r.indexOf(rate) + 1) % 4]; a.playbackRate = rate; e.target.textContent = rate + "×"; };
-const show = (open) => { pill.classList.toggle("open", open); fab.classList.toggle("off", open); };
-fab.onclick = () => { show(true); toggle(); }; q(".x").onclick = () => show(false);
 const original = window.renderBlogDetail;
 window.renderBlogDetail = async function (blog, blogId) {
-  stop(); a.removeAttribute("src"); man = null; line = 0; show(false);
+  player.reset();
   await original.apply(this, arguments);
-  id = blogId; title = blog.title; const body = document.getElementById("blog-detail-body"); text = body.innerText;
-  body.after(box); box.innerHTML = ""; fab.hidden = false;
+  id = blogId; title = blog.title; const body = document.getElementById("blog-detail-body");
+  body.after(box); box.innerHTML = "";
   load().catch((e) => console.warn("blog-social", e));
 };
 const page = document.getElementById("blog-detail");
-document.body.append(fab, pill); fab.hidden = true;
-new MutationObserver(() => { if (!page.classList.contains("active")) { stop(); show(false); fab.hidden = true; } }).observe(page, { attributes: true, attributeFilter: ["class"] });
+new MutationObserver(() => { if (!page.classList.contains("active")) player.reset(); }).observe(page, { attributes: true, attributeFilter: ["class"] });
 })();
