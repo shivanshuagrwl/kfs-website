@@ -1998,6 +1998,9 @@ app.get("/sitemap.xml", async (req, res) => {
     <priority>0.9</priority>
   </url>
   <url>
+    <loc>https://kiitfilmsociety.in/kfsmovieawards</loc>
+  </url>
+  <url>
     <loc>https://kiitfilmsociety.in/events</loc>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
@@ -2606,9 +2609,9 @@ app.use("/api/master", csrfProtect);
   }));
   app.get("/api/admin/awards", masterMiddleware, wrap(async (req, res) => res.json({ ...await load(), results: await tally() })));
   app.put("/api/admin/awards", masterMiddleware, wrap(async (req, res) => {
-    const { categories, end, announced } = req.body;
+    const { categories, end, announced, resultsAt } = req.body;
     if (!Array.isArray(categories)) return res.status(400).json({ error: "Bad data" });
-    const { error } = await supabase.from("awards_config").upsert({ id: 1, data: { categories, end, announced: !!announced } });
+    const { error } = await supabase.from("awards_config").upsert({ id: 1, data: { categories, end, resultsAt, announced: !!announced } });
     if (error) throw error;
     res.json({ ok: true });
   }));
@@ -11887,6 +11890,13 @@ function seoCanonicalRedirect(req, res, base, canonicalSlug) {
 // ── 1. LIST / SECTION PAGES ──────────────────────────────────────────────────
 // Keep title/description in sync with KFS_PAGE_META in app.js.
 const SEO_PAGES = {
+  "/kfsmovieawards": {
+    title: "KFS Movie Awards — Vote for Your Favourite Films",
+    h1: "KFS Movie Awards",
+    description:
+      "Vote in the KFS Movie Awards by KIIT Film Society: pick your favourite films, performances, anime and the KFS Gem of the Year.",
+    intro: "Vote in the KFS Movie Awards by KIIT Film Society: pick your favourite films, performances, anime and the KFS Gem of the Year.",
+  },
   "/": {
     title: "KIIT Film Society (KFS) — Official Website",
     h1: "KIIT Film Society (KFS)",
@@ -12010,8 +12020,8 @@ async function seoListData() {
   });
 }
 
-app.get(["/", "/movies", "/events", "/blog", "/members", "/aboutus"], async (req, res) => {
-  const key = req.path.length > 1 ? req.path.replace(/\/+$/, "") : "/";
+app.get(["/", "/movies", "/events", "/blog", "/members", "/aboutus", "/kfsmovieawards"], async (req, res) => {
+  const key = req.path.length > 1 ? req.path.replace(/\/+$/, "").toLowerCase() : "/";
   const cfg = SEO_PAGES[key];
   if (!cfg) return seoShell(res);
   try {
