@@ -20673,3 +20673,93 @@ async function loadAwards(editing) {
   
   try { await (!editing ? vote() : master() ? manage() : note('Only the master admin can manage awards.')); } catch (e) { note(e.message); }
 }
+
+
+// ── BLOG READER: listen, like/dislike, comments, moderation ──
+(() => {
+const I = { play: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M240,128a15.74,15.74,0,0,1-7.6,13.51L88.32,229.65a16,16,0,0,1-16.2.3A15.86,15.86,0,0,1,64,216.13V39.87a15.86,15.86,0,0,1,8.12-13.82,16,16,0,0,1,16.2.3L232.4,114.49A15.74,15.74,0,0,1,240,128Z"/></svg>`, pause: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M216,48V208a16,16,0,0,1-16,16H160a16,16,0,0,1-16-16V48a16,16,0,0,1,16-16h40A16,16,0,0,1,216,48ZM96,32H56A16,16,0,0,0,40,48V208a16,16,0,0,0,16,16H96a16,16,0,0,0,16-16V48A16,16,0,0,0,96,32Z"/></svg>`, up: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M234,80.12A24,24,0,0,0,216,72H160V56a40,40,0,0,0-40-40,8,8,0,0,0-7.16,4.42L75.06,96H32a16,16,0,0,0-16,16v88a16,16,0,0,0,16,16H204a24,24,0,0,0,23.82-21l12-96A24,24,0,0,0,234,80.12ZM32,112H72v88H32ZM223.94,97l-12,96a8,8,0,0,1-7.94,7H88V105.89l36.71-73.43A24,24,0,0,1,144,56V80a8,8,0,0,0,8,8h64a8,8,0,0,1,7.94,9Z"/></svg>`, down: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M239.82,157l-12-96A24,24,0,0,0,204,40H32A16,16,0,0,0,16,56v88a16,16,0,0,0,16,16H75.06l37.78,75.58A8,8,0,0,0,120,240a40,40,0,0,0,40-40V184h56a24,24,0,0,0,23.82-27ZM72,144H32V56H72Zm150,21.29a7.88,7.88,0,0,1-6,2.71H152a8,8,0,0,0-8,8v24a24,24,0,0,1-19.29,23.54L88,150.11V56H204a8,8,0,0,1,7.94,7l12,96A7.87,7.87,0,0,1,222,165.29Z"/></svg>`, ear: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M232,128v56a24,24,0,0,1-24,24H192a24,24,0,0,1-24-24V144a24,24,0,0,1,24-24h23.65a87.71,87.71,0,0,0-87-80H128a88,88,0,0,0-87.64,80H64a24,24,0,0,1,24,24v40a24,24,0,0,1-24,24H48a24,24,0,0,1-24-24V128A104.11,104.11,0,0,1,201.89,54.66,103.41,103.41,0,0,1,232,128Z"/></svg>`, back: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M208,47.88V208.12a16,16,0,0,1-24.43,13.43L64,146.77V216a8,8,0,0,1-16,0V40a8,8,0,0,1,16,0v69.23L183.57,34.45A15.95,15.95,0,0,1,208,47.88Z"/></svg>`, next: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M208,40V216a8,8,0,0,1-16,0V146.77L72.43,221.55A15.95,15.95,0,0,1,48,208.12V47.88A15.95,15.95,0,0,1,72.43,34.45L192,109.23V40a8,8,0,0,1,16,0Z"/></svg>`, x: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></svg>` };
+const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html) e.innerHTML = html; return e; };
+const box = el("section", "bs"), fab = el("button", "bs-fab bs-gl", I.ear), pill = el("div", "bs-pill bs-gl"), a = new Audio();
+fab.setAttribute("aria-label", "Listen to this post");
+pill.innerHTML = `<input type="range" class="seek" value="0" aria-label="Seek"><div><select aria-label="Voice"></select><button class="back" aria-label="Back">${I.back}</button><button class="play" aria-label="Play or pause">${I.play}</button><button class="next" aria-label="Forward">${I.next}</button><button class="rate">1×</button><button class="x" aria-label="Close">${I.x}</button></div>`;
+const q = (s) => pill.querySelector(s), sel = q("select");
+let id, man, text = "", title = "", rate = 1, line = 0, speaking = false;
+const admin = () => typeof adminToken !== "undefined" && adminToken;
+async function api(url, method = "GET", body, retried) {
+  const h = { "Content-Type": "application/json" };
+  if (method !== "GET") { if (!_csrfToken) _csrfToken = (await (await fetch("/api/csrf-token")).json()).csrf_token; h["X-CSRF-Token"] = _csrfToken; }
+  if (admin()) h.Authorization = "Bearer " + adminToken;
+  const r = await fetch(url, { method, headers: h, credentials: "include", body: body && JSON.stringify(body) });
+  const d = await r.json().catch(() => ({}));
+  if (r.status === 403 && /CSRF/.test(d.error) && !retried) { _csrfToken = null; return api(url, method, body, true); }
+  if (!r.ok) throw new Error(d.error || "Request failed");
+  return d;
+}
+const btn = (label, fn) => { const b = el("button"); b.textContent = label; b.onclick = () => Promise.resolve(fn(b)).catch((e) => alert(e.message)); return b; };
+function row(c, reload) {
+  const li = el("li"), h = el("small"), p = el("p");
+  h.textContent = `${c.name} · ${new Date(c.created_at).toLocaleDateString("en-GB")}${c.reports ? ` · ${c.reports} report(s)` : ""}${c.hidden ? " · hidden" : ""}`;
+  p.textContent = c.body; li.append(h, p);
+  const mod = "/api/admin/blog-comments/" + c.id;
+  if (admin()) li.append(btn(c.hidden ? "Restore" : "Hide", () => api(mod, "PATCH", { hidden: !c.hidden }).then(reload)), btn("Delete", () => confirm("Delete this comment?") && api(mod, "DELETE").then(reload)));
+  if (admin() && c.reports && !c.hidden) li.append(btn("Dismiss reports", () => api(mod, "PATCH", { hidden: false }).then(reload)));
+  if (!admin()) li.append(btn("Report", (b) => confirm("Report this comment?") && api(`/api/blog-comments/${c.id}/report`, "POST").then(() => { b.textContent = "Reported"; b.disabled = true; })));
+  return li;
+}
+async function queue() {
+  const list = box.querySelector("ul"), data = await api("/api/admin/blog-comments");
+  list.replaceChildren(...data.map((c) => row(c, queue)));
+  if (!data.length) list.textContent = "Nothing to review.";
+}
+async function load() {
+  const mine = id, d = await api(`/api/blogs/${mine}/social`);
+  if (mine !== id) return;
+  const words = text.split(/\s+/).length;
+  box.innerHTML = `<small class="time">${Math.max(1, Math.round(words / 220))} min read</small><div class="yt"><button data-v="1" aria-label="Like" aria-pressed="${d.mine === 1}">${I.up}<span>${d.likes}</span></button><button data-v="-1" aria-label="Dislike" aria-pressed="${d.mine === -1}">${I.down}</button></div><h3>Comments (${d.comments.length})</h3><form><input name="name" placeholder="Your name" maxlength="40" required><input name="body" placeholder="Add a comment…" maxlength="1000" required><button>Post</button></form><ul></ul>`;
+  const likes = box.querySelectorAll(".yt button");
+  likes.forEach((b) => b.onclick = async () => {
+    const value = b.getAttribute("aria-pressed") === "true" ? 0 : +b.dataset.v;
+    try { const r = await api(`/api/blogs/${mine}/vote`, "POST", { value }); likes[0].querySelector("span").textContent = r.likes; likes.forEach((x) => x.setAttribute("aria-pressed", +x.dataset.v === r.mine)); } catch (e) { alert(e.message); }
+  });
+  box.querySelector("form").onsubmit = async (e) => { e.preventDefault(); const f = e.target; try { await api(`/api/blogs/${mine}/comments`, "POST", { name: f.elements.name.value, body: f.elements.body.value }); await load(); } catch (x) { alert(x.message); } };
+  box.querySelector("ul").append(...d.comments.map((c) => row(c, load)));
+  if (admin()) box.querySelector("h3").append(btn("Review reported", queue));
+  man = await fetch(d.audio, { cache: "no-cache" }).then((r) => r.ok ? r.json() : null).catch(() => null);
+  if (mine !== id) return;
+  sel.replaceChildren(...Object.keys(man?.v || { "Device voice": 0 }).map((n) => new Option(n)));
+  q(".seek").disabled = !man;
+  if (man) { stop(); voice(); box.querySelector(".time").append(` · ${Math.ceil(man.v[sel.value].secs / 60)} min listen`); }
+}
+const icon = (on) => q(".play").innerHTML = on ? I.pause : I.play;
+function voice() { const at = a.currentTime, was = !a.paused; a.src = man.v[sel.value].url; a.onloadedmetadata = () => { a.currentTime = at; a.playbackRate = rate; q(".seek").max = a.duration; if (was) a.play(); }; }
+function speak() {
+  const s = text.match(/[^.!?]+[.!?]*/g) || [];
+  speechSynthesis.cancel(); if (line >= s.length) { line = 0; speaking = false; return icon(false); }
+  const u = new SpeechSynthesisUtterance(s[line]); u.rate = rate;
+  u.onend = () => { if (speaking) { line++; speak(); } };
+  speaking = true; icon(true); speechSynthesis.speak(u);
+}
+function stop() { a.pause(); if (speaking) { speaking = false; speechSynthesis.cancel(); } icon(false); }
+function toggle() { if (man) return a.paused ? a.play() : a.pause(); speaking ? stop() : speak(); }
+function skip(n) { if (man) a.currentTime += n * 15; else { line = Math.max(0, line + n); if (speaking) { speaking = false; speak(); } } }
+a.onplay = () => { icon(true); if (!navigator.mediaSession) return; navigator.mediaSession.metadata = new MediaMetadata({ title, artist: "KFS Blog" });
+  for (const [k, f] of [["play", () => a.play()], ["pause", () => a.pause()], ["seekbackward", () => skip(-1)], ["seekforward", () => skip(1)]]) try { navigator.mediaSession.setActionHandler(k, f); } catch {} };
+a.onpause = () => icon(false); a.ontimeupdate = () => q(".seek").value = a.currentTime;
+q(".seek").oninput = (e) => a.currentTime = e.target.value;
+sel.onchange = () => man && voice();
+q(".play").onclick = toggle; q(".back").onclick = () => skip(-1); q(".next").onclick = () => skip(1);
+q(".rate").onclick = (e) => { const r = [1, 1.25, 1.5, 0.85]; rate = r[(r.indexOf(rate) + 1) % 4]; a.playbackRate = rate; e.target.textContent = rate + "×"; };
+const show = (open) => { pill.classList.toggle("open", open); fab.classList.toggle("off", open); };
+fab.onclick = () => { show(true); toggle(); }; q(".x").onclick = () => show(false);
+const original = window.renderBlogDetail;
+window.renderBlogDetail = async function (blog, blogId) {
+  stop(); a.removeAttribute("src"); man = null; line = 0; show(false);
+  await original.apply(this, arguments);
+  id = blogId; title = blog.title; const body = document.getElementById("blog-detail-body"); text = body.innerText;
+  body.after(box); box.innerHTML = ""; fab.hidden = false;
+  load().catch((e) => console.warn("blog-social", e));
+};
+const page = document.getElementById("blog-detail");
+document.body.append(fab, pill); fab.hidden = true;
+new MutationObserver(() => { if (!page.classList.contains("active")) { stop(); show(false); fab.hidden = true; } }).observe(page, { attributes: true, attributeFilter: ["class"] });
+})();
