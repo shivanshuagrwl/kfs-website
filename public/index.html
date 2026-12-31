@@ -598,6 +598,20 @@ body.light-mode .fb-add-section-btn:hover{border-color:rgba(0,0,0,.35);color:rgb
 .reg-embed-gate:focus-visible .reg-embed-gate-pill,.reg-embed-btn:focus-visible{outline:2px solid var(--white);outline-offset:2px}
 .reg-embed-bar{position:absolute;top:10px;right:10px;z-index:3;display:flex;gap:6px}
 .reg-embed-btn{padding:7px 13px;font-size:12px}
+.kma-modal{margin:auto;width:min(420px,calc(100% - 32px));padding:28px;text-align:center;background:var(--card);color:var(--white);border:1px solid var(--border);border-radius:24px;transition:opacity .25s cubic-bezier(.23,1,.32,1),transform .25s cubic-bezier(.23,1,.32,1)}
+@starting-style{.kma-modal[open]{opacity:0;transform:scale(.95)}}
+.kma-modal::backdrop{background:rgba(0,0,0,.7);backdrop-filter:blur(8px)}
+.kma-modal h2{font:2.4rem/1 'Anton',Impact;text-transform:uppercase;margin-bottom:12px}.kma-modal .kma-row{justify-content:center;margin:20px 0 12px}
+.kma-hero{position:relative;overflow:hidden;min-height:100svh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:18px;padding:100px 0 40px;border-bottom:1px solid var(--border)}
+.kma-hero::before{content:"";position:absolute;top:-10%;left:50%;width:min(900px,160vw);height:110%;translate:-50%;transform-origin:top;background:conic-gradient(from 155deg at 50% 0,transparent,color-mix(in srgb,var(--white) 13%,transparent) 25deg,transparent 50deg);filter:blur(24px);animation:kma-beam 9s ease-in-out infinite alternate;pointer-events:none}
+.kma-hero>*{position:relative}.kma-hero p{letter-spacing:.2em;text-transform:uppercase;font-size:.75rem;color:var(--grey);padding:0 20px;animation:kma-in .8s .5s var(--out) both}
+#page-kfsmovieawards .kma-hero h1{font-size:clamp(3.6rem,15vw,11rem);line-height:.95;margin:0}
+.kma-hero h1 span{display:block;overflow:hidden;padding-top:.04em}.kma-hero h1 i{display:block;font-style:normal;animation:kma-rise 1.1s var(--out) both}.kma-hero h1 span+span i{animation-delay:.14s}
+#kma-cd{display:flex;gap:24px;min-height:64px;font-variant-numeric:tabular-nums}#kma-cd b{font:2.2rem 'Anton',Impact}
+.kma-reel{width:100%;overflow:hidden;white-space:nowrap;font:clamp(1.6rem,5vw,3rem) 'Anton',Impact;text-transform:uppercase;color:var(--grey);opacity:.35}
+.kma-reel div{display:inline-block;animation:kma-reel 40s linear infinite}.kma-reel span{padding:0 .6em}.kma-reel.back div{animation-direction:reverse}
+@keyframes kma-rise{from{transform:translateY(105%)}}@keyframes kma-beam{from{rotate:-12deg}to{rotate:12deg}}@keyframes kma-reel{to{transform:translateX(-50%)}}
+@media(prefers-reduced-motion:reduce){.kma-hero *,.kma-hero::before{animation:none!important}}
 @media(prefers-reduced-motion:reduce){.reg-embed-gate-pill,.reg-embed-btn{transition:none}.reg-embed-gate:hover .reg-embed-gate-pill,.reg-embed-btn:hover{transform:none}}
 @media(prefers-reduced-transparency:reduce){.reg-embed-gate-pill,.reg-embed-btn{-webkit-backdrop-filter:none;backdrop-filter:none;background:var(--black)}}
 
@@ -3501,11 +3515,11 @@ body.light-mode .cs-cta{background:#111;border-color:#111;color:#fff}
 <script src="/kfspay-qr.js" defer></script>
 <script src="/kfspay.js" defer></script>
 <style>
-#page-kfsmovieawards{--out:cubic-bezier(.23,1,.32,1);max-width:1080px;margin:auto;padding:110px 20px 60px}
+#page-kfsmovieawards,#section-awards{--out:cubic-bezier(.23,1,.32,1)}
+#kma{max-width:1080px;margin:auto;padding:48px 20px;scroll-margin-top:80px}
 #page-kfsmovieawards h1,#page-kfsmovieawards h2{font-family:'Anton',Impact,sans-serif;font-weight:400;text-transform:uppercase;line-height:1}
-#page-kfsmovieawards h1{font-size:clamp(3.2rem,12vw,8rem);animation:kma-in .8s var(--out) both;margin:0 0 32px}
-#page-kfsmovieawards h2{font-size:clamp(1.8rem,5vw,3rem);margin:8px 0 20px}
-#page-kfsmovieawards small{display:block;color:var(--grey)}
+#page-kfsmovieawards h2,#section-awards h2{font-size:clamp(1.8rem,5vw,3rem);margin:8px 0 20px}
+#page-kfsmovieawards small,#section-awards small{display:block;color:var(--grey)}
 .kma-note{font-size:1.1rem;margin-bottom:24px}
 .kma-step,.kma-grid+h2{animation:kma-in .35s var(--out) both}
 .kma-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
@@ -3521,7 +3535,7 @@ body.light-mode .cs-cta{background:#111;border-color:#111;color:#fff}
 .kma-bar{position:sticky;bottom:calc(12px + env(safe-area-inset-bottom));display:flex;justify-content:space-between;margin:24px 0;padding:10px;border:1px solid var(--border);border-radius:99px;background:color-mix(in srgb,var(--card) 80%,transparent);backdrop-filter:blur(20px)}
 .kma-btn{font:inherit;min-height:44px;padding:0 24px;border-radius:99px;border:1px solid var(--border);background:var(--card);color:var(--white);cursor:pointer;transition:transform .16s var(--out)}
 .kma-btn.solid{background:var(--white);color:var(--black)}.kma-btn:disabled{opacity:.4}
-#page-kfsmovieawards input{font-size:16px;width:100%;padding:10px;background:var(--card);color:var(--white);border:1px solid var(--border);border-radius:10px}
+#page-kfsmovieawards input,#section-awards input{font-size:16px;width:100%;padding:10px;background:var(--card);color:var(--white);border:1px solid var(--border);border-radius:10px}
 .kma-row{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0;align-items:center}
 @keyframes kma-in{from{opacity:0;transform:translateY(16px)}}@keyframes kma-pop{from{opacity:0;transform:scale(.6)}}
 @media(prefers-reduced-motion:reduce){#page-kfsmovieawards *{animation:none!important;transition:none!important}}
@@ -3912,7 +3926,7 @@ body.light-mode .cs-cta{background:#111;border-color:#111;color:#fff}
 </div>
 
 <!-- ── ABOUT US PAGE ── -->
-<div class="page" id="page-kfsmovieawards"><h1>KFS Movie<br>Awards</h1><div id="kma"></div></div>
+<div class="page" id="page-kfsmovieawards"><div class="kma-hero"><p>KIIT Film Society presents</p><h1><span><i>KFS Movie</i></span><span><i>Awards</i></span></h1><p>Your films. Your ballot.</p><div id="kma-cd"></div><button type="button" class="kma-btn solid" id="kma-go">Cast your vote</button><div class="kma-reel " aria-hidden="true"><div><span>Best Picture</span><span>Director</span><span>Screenplay</span><span>Animation</span><span>Documentary</span><span>Best Picture</span><span>Director</span><span>Screenplay</span><span>Animation</span><span>Documentary</span></div></div><div class="kma-reel back" aria-hidden="true"><div><span>Anime</span><span>Lead Actor</span><span>Lead Actress</span><span>Original Score</span><span>KFS Gem</span><span>Anime</span><span>Lead Actor</span><span>Lead Actress</span><span>Original Score</span><span>KFS Gem</span></div></div></div><div id="kma"></div></div>
 <div class="page" id="page-aboutus">
   <div class="aboutus-scroller" id="aboutus-scroller" style="display:none;padding:60px 0 0">
     <div class="aboutus-scroller-track" id="aboutus-scroller-track"></div>
@@ -5016,7 +5030,8 @@ body.light-mode .cs-cta{background:#111;border-color:#111;color:#fff}
     <div class="admin-sidebar-group">Messaging</div>
     <div data-action="showAdminSection" data-args='["dm-messaging"]' class="admin-sidebar-item" data-section="dm-messaging"><span class="icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span> DM &amp; Messaging</div>
     <div class="admin-sidebar-group">System</div>
-    <div data-action="showAdminSection" data-args='["credits"]' class="admin-sidebar-item" data-section="credits"><span class="icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/><polyline points="16 3 18 5 22 1"/></svg></span> Site Credits</div>
+    <div class="admin-sidebar-item" data-action="showAdminSection" data-args='["awards"]' data-section="awards">Movie Awards</div>
+<div data-action="showAdminSection" data-args='["credits"]' class="admin-sidebar-item" data-section="credits"><span class="icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/><polyline points="16 3 18 5 22 1"/></svg></span> Site Credits</div>
     <div data-action="showAdminSection" data-args='["settings"]' class="admin-sidebar-item" data-section="settings"><span class="icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span> Settings</div>
     <div data-action="showAdminSection" data-args='["change-password"]' class="admin-sidebar-item" data-section="change-password" style="display:flex"><span class="icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span> Change Password</div>
     <div data-action="showAdminSection" data-args='["two-factor"]' class="admin-sidebar-item" data-section="two-factor" style="display:flex"><span class="icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span> Two-Factor Auth</div>
@@ -5403,7 +5418,8 @@ body.light-mode .cs-cta{background:#111;border-color:#111;color:#fff}
 
 
     <!-- CREDITS -->
-    <div class="admin-section" id="section-credits">
+    <div class="admin-section" id="section-awards"><div id="kma-admin"></div></div>
+<div class="admin-section" id="section-credits">
       <div class="admin-header">
         <div><h2>Site Credits</h2><p>People who built this website</p></div>
         <button data-action="openCreditModal" class="btn btn-primary">+ Add Person</button>
