@@ -20382,8 +20382,9 @@ async function loadAwards(editing) {
     if (!r.ok) throw Error(d.error || 'Request failed');
     return d;
   };
+  const tidy = v => String(v || '').replace(/\|\|[0-9a-f-]{36}/gi, '').replace(/;;/g, ', ');
   const art = n => n.img ? h('img', { src: n.img, alt: '' }) : h('span', { className: 'kma-ph', textContent: (n.name || '?')[0] });
-  const label = (n, extra) => h('div', {}, h('b', { textContent: n.name }), h('small', { textContent: extra ?? n.sub ?? '' }));
+  const label = (n, extra) => h('div', {}, h('b', { textContent: n.name }), h('small', { textContent: extra ?? tidy(n.sub) }));
   const master = () => adminToken && currentAdminRole === 'master';
   const show = (...kids) => root.replaceChildren(...kids.flat().filter(Boolean));
   const note = text => show(h('p', { className: 'kma-note', textContent: text }));
@@ -20406,6 +20407,11 @@ async function loadAwards(editing) {
     document.body.append(d);
     d.showModal();
   }
+
+  document.querySelectorAll('.kma-hero h1 i:not([data-split])').forEach((line, row) => {
+    line.dataset.split = '1';
+    line.replaceChildren(...[...line.textContent].map((ch, j) => h('em', { textContent: ch === ' ' ? '\u00a0' : ch, style: `animation-delay:${.5 + row * .25 + j * .045}s` })));
+  });
 
   async function vote() {
     const c = await api('/api/awards'), picks = {}, cats = c.categories.filter(k => k.nominees.length);
@@ -20465,9 +20471,62 @@ async function loadAwards(editing) {
   }
   async function manage() {
     const c = await api("/api/admin/awards"), id = () => crypto.randomUUID().slice(0, 8);
+    c.categories.forEach(k => k.nominees.forEach(n => { n.sub = tidy(n.sub); }));
+    const upload = async (url, key, file) => { const body = new FormData(); body.append(key, file); return api(url, { method: "POST", body }); };
+    const picker = (text, accept, multiple, run) => h("label", { className: "kma-btn kma-file" }, text, h("input", { type: "file", accept, multiple, hidden: true, onchange: async e => {
+      const files = [...e.target.files];
+      try { await run(files); draw(); } catch (x) { alert(x.message); }
+    } }));
+    const importExcel = async ([file]) => {
+      const { rows } = await upload("/api/admin/awards/excel", "file", file);
+      for (const r of rows) {
+        let k = c.categories.find(x => (x.name || "").toLowerCase() === r.category.toLowerCase());
+        if (!k) c.categories.push(k = { id: id(), name: r.category, nominees: [] });
+        let n = k.nominees.find(x => (x.name || "").toLowerCase() === r.name.toLowerCase());
+        if (!n) k.nominees.push(n = { id: id(), name: r.name });
+        n.sub = r.sub || n.sub || ""; if (r.img) n.img = r.img;
+      }
+      alert(rows.length + " rows imported, " + rows.filter(r => r.failed).length + " images failed. Check, then Save all.");
+    };
+    const addPosters = async files => {
+      const key = s => String(s || "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+      let done = 0;
+      for (const file of files) {
+        const name = key(file.name.replace(/\.\w+$/, ""));
+        const hits = c.categories.flatMap(k => k.nominees).filter(n => key(n.name) === name || key(n.sub) === name);
+        if (!hits.length) continue;
+        const { url } = await upload("/api/admin/awards/image", "image", file);
+        hits.forEach(n => n.img = url); done++;
+      }
+      alert(done + " of " + files.length + " posters matched. Save all to keep them.");
+    };
+    const autoPosters = async () => {
+      const seen = new Map(), todo = c.categories.flatMap(k => k.nominees.filter(n => !n.img && n.name).map(n => ({ n, person: /actor|actress|director/i.test(k.name) })));
+      let found = 0, done = 0;
+      const status = h('p', { className: 'kma-note' }); root.prepend(status); status.scrollIntoView();
+      try {
+        for (const { n, person } of todo) {
+          status.textContent = `Finding images ${++done} / ${todo.length}… keep this tab open`;
+          const key = person + n.name;
+          if (!seen.has(key)) { seen.set(key, (await api('/api/admin/awards/poster', { method: 'POST', json: { name: n.name, person } })).url); await new Promise(r => setTimeout(r, 400)); }
+          if (seen.get(key)) { n.img = seen.get(key); found++; }
+        }
+      } catch (e) { alert(e.message); }
+      draw(); await save(); alert(found + ' images added, ' + (todo.length - found) + ' still empty. Check each one.');
+    };
+    const resetAll = async () => {
+      if (prompt('This deletes ALL categories, nominees and votes. It cannot be undone. Type RESET to continue.') !== 'RESET') return;
+      try { await api('/api/admin/awards', { method: 'DELETE' }); await loadAwards(true); } catch (e) { alert(e.message); }
+    };
+    const download = () => {
+      const cell = v => '"' + String(v || '').replace(/^[=+\-@]/, "'$&").replace(/"/g, '""') + '"';
+      const rows = [['Category', 'Name', 'Film / Director', 'Image URL'], ...c.categories.flatMap(k => k.nominees.map(n => [k.name, n.name, n.sub, n.img]))];
+      const blob = new Blob(['\ufeff' + rows.map(r => r.map(cell).join(',')).join('\n')], { type: 'text/csv' });
+      h('a', { href: URL.createObjectURL(blob), download: 'kfs-awards-with-images.csv' }).click();
+    };
     const field = (o, key, placeholder) => h("input", { value: o[key] || "", placeholder, oninput: e => o[key] = e.target.value });
     const save = async () => { try { await api("/api/admin/awards", { method: "PUT", json: c }); alert("Saved"); } catch (e) { alert(e.message); } };
-    const defaults = ["Best Picture", "Best Director", "Best Original Screenplay", "Best Adapted Screenplay", "Best International Film", "Best Animated Feature", "Best Documentary", "Best Lead Actor", "Best Lead Actress", "Best Supporting Actor", "Best Supporting Actress", "Best Score", "Best Anime", "Best Indie Film", "KFS Gem of the Year"];
+    const defaults = ["Best Picture", "Best Film - India", "Best Film - International", "Best Director", "Best Director - India", "Best Director - International", "Best Actor", "Best Actor - India", "Best Actor - International", "Best Actress", "Best Actress - India", "Best Actress - International", "Best Original Screenplay", "Best Adapted Screenplay", "Best Animated Feature", "Best Documentary", "Best Supporting Actor", "Best Supporting Actress", "Best Score", "Best Anime", "Best Indie Film"];
   const addFilms = async k => {
     const year = prompt("Add KFS films released in which year?", new Date().getFullYear());
     if (!year) return;
@@ -20475,7 +20534,7 @@ async function loadAwards(editing) {
       const r = await api("/api/movies"), films = Array.isArray(r) ? r : r.movies || [];
       const have = new Set(k.nominees.map(n => (n.name || "").trim().toLowerCase()));
       const fresh = films.filter(f => String(f.release_year) === year.trim() && !have.has(f.title.trim().toLowerCase()));
-      k.nominees.push(...fresh.map(f => ({ id: id(), name: f.title, sub: f.director ? "Directed by " + f.director : "", img: f.poster_image || "" })));
+      k.nominees.push(...fresh.map(f => ({ id: id(), name: f.title, sub: f.director ? "Directed by " + tidy(f.director) : "", img: f.poster_image || "" })));
       draw();
       alert(fresh.length ? fresh.length + " films added. Check the list, then Save all." : "No new films found for " + year + ".");
     } catch (e) { alert(e.message); }
@@ -20487,7 +20546,7 @@ async function loadAwards(editing) {
       h("p", { textContent: "Voting ends" }), h("input", { type: "datetime-local", value: local, onchange: e => c.end = e.target.value ? new Date(e.target.value).toISOString() : null }),
         h("label", { className: "kma-row" }, h("input", { type: "checkbox", checked: c.announced, style: "width:auto", onchange: e => c.announced = e.target.checked }), "Announce winners (public)"),
         h("div", { className: "kma-row" }, btn("Add category", () => { c.categories.push({ id: id(), name: "", nominees: [] }); draw(); }),
-          !c.categories.length && btn("Load default categories", () => { c.categories = defaults.map(name => ({ id: id(), name, nominees: [] })); draw(); }), btn("Save all", save, "solid")),
+          !c.categories.length && btn("Load default categories", () => { c.categories = defaults.map(name => ({ id: id(), name, nominees: [] })); draw(); }), btn("Auto-fill images", autoPosters), btn("Download list", download), btn("Reset everything", resetAll), picker("Upload Excel", ".xlsx,.xls,.csv", false, importExcel), picker("Upload posters", "image/jpeg,image/png,image/webp", true, addPosters), btn("Save all", save, "solid")),
         ...c.categories.map((k, i) => h("div", { style: "margin-top:40px" },
           h("div", { className: "kma-row" }, field(k, "name", "Category name"), btn("Add nominee", () => { k.nominees.push({ id: id() }); draw(); }),
             /gem/i.test(k.name) && btn("Add KFS films by year", () => addFilms(k)),
