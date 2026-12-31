@@ -3500,6 +3500,32 @@ body.light-mode .cs-cta{background:#111;border-color:#111;color:#fff}
 <!-- KFS Pay checkout (alternative gateway, selected by admin) — same-origin, covered by script-src 'self' -->
 <script src="/kfspay-qr.js" defer></script>
 <script src="/kfspay.js" defer></script>
+<style>
+#page-kfsmovieawards{--out:cubic-bezier(.23,1,.32,1);max-width:1080px;margin:auto;padding:110px 20px 60px}
+#page-kfsmovieawards h1,#page-kfsmovieawards h2{font-family:'Anton',Impact,sans-serif;font-weight:400;text-transform:uppercase;line-height:1}
+#page-kfsmovieawards h1{font-size:clamp(3.2rem,12vw,8rem);animation:kma-in .8s var(--out) both;margin:0 0 32px}
+#page-kfsmovieawards h2{font-size:clamp(1.8rem,5vw,3rem);margin:8px 0 20px}
+#page-kfsmovieawards small{display:block;color:var(--grey)}
+.kma-note{font-size:1.1rem;margin-bottom:24px}
+.kma-step,.kma-grid+h2{animation:kma-in .35s var(--out) both}
+.kma-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+.kma-card,.kma-review button{position:relative;text-align:left;font:inherit;color:inherit;background:var(--card);border:1px solid var(--border);border-radius:18px;overflow:hidden;cursor:pointer;transition:transform .16s var(--out),border-color .2s}
+.kma-card:active,.kma-btn:active,.kma-review button:active{transform:scale(.97)}
+.kma-card img,.kma-ph{display:grid;place-items:center;width:100%;aspect-ratio:4/5;object-fit:cover;background:var(--border);font:4rem 'Anton',Impact;color:var(--grey)}
+.kma-card div{padding:12px}
+.kma-card.on{border-color:var(--white);box-shadow:0 0 0 2px var(--white)}
+.kma-card.on::after{content:"✓";position:absolute;top:10px;right:10px;width:32px;height:32px;border-radius:50%;background:var(--white);color:var(--black);display:grid;place-items:center;animation:kma-pop .25s var(--out)}
+.kma-progress{height:3px;background:var(--border);margin-bottom:24px}
+.kma-progress span{display:block;height:100%;background:var(--white);transform-origin:left}
+.kma-review{display:grid;gap:8px}.kma-review button{padding:14px 18px}
+.kma-bar{position:sticky;bottom:calc(12px + env(safe-area-inset-bottom));display:flex;justify-content:space-between;margin:24px 0;padding:10px;border:1px solid var(--border);border-radius:99px;background:color-mix(in srgb,var(--card) 80%,transparent);backdrop-filter:blur(20px)}
+.kma-btn{font:inherit;min-height:44px;padding:0 24px;border-radius:99px;border:1px solid var(--border);background:var(--card);color:var(--white);cursor:pointer;transition:transform .16s var(--out)}
+.kma-btn.solid{background:var(--white);color:var(--black)}.kma-btn:disabled{opacity:.4}
+#page-kfsmovieawards input{font-size:16px;width:100%;padding:10px;background:var(--card);color:var(--white);border:1px solid var(--border);border-radius:10px}
+.kma-row{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0;align-items:center}
+@keyframes kma-in{from{opacity:0;transform:translateY(16px)}}@keyframes kma-pop{from{opacity:0;transform:scale(.6)}}
+@media(prefers-reduced-motion:reduce){#page-kfsmovieawards *{animation:none!important;transition:none!important}}
+</style>
 </head>
 <body>
 
@@ -3661,6 +3687,7 @@ body.light-mode .cs-cta{background:#111;border-color:#111;color:#fff}
   <ul class="nav-links" id="nav-links">
     <li><a href="/" data-nav-page="home" class="active" data-page="home">Home</a></li>
     <li><a href="/events" data-nav-page="events" data-page="events">Events</a></li>
+<li><a href="/kfsmovieawards" data-nav-page="kfsmovieawards" data-page="kfsmovieawards">Awards</a></li>
     <li><a href="/blog" data-nav-page="blog" data-page="blog">Blog</a></li>
     <li><a href="/movies" data-nav-page="movies" data-page="movies">Films</a></li>
     <li><a href="/members" data-nav-page="members" data-page="members">Members</a></li>
@@ -3885,6 +3912,7 @@ body.light-mode .cs-cta{background:#111;border-color:#111;color:#fff}
 </div>
 
 <!-- ── ABOUT US PAGE ── -->
+<div class="page" id="page-kfsmovieawards"><h1>KFS Movie<br>Awards</h1><div id="kma"></div></div>
 <div class="page" id="page-aboutus">
   <div class="aboutus-scroller" id="aboutus-scroller" style="display:none;padding:60px 0 0">
     <div class="aboutus-scroller-track" id="aboutus-scroller-track"></div>
