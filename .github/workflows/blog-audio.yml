@@ -1,0 +1,13 @@
+name: blog-audio
+on: { schedule: [{ cron: "17 */3 * * *" }], workflow_dispatch: {} }
+jobs:
+  audio:
+    runs-on: ubuntu-latest
+    env: { SUPABASE_URL: "${{ secrets.SUPABASE_URL }}", SUPABASE_KEY: "${{ secrets.SUPABASE_KEY }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install kokoro-onnx soundfile supabase && sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: B=https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0; curl -sLfO $B/kokoro-v1.0.onnx; curl -sLfO $B/voices-v1.0.bin
+      - run: python scripts/blog_audio.py
