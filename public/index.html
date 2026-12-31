@@ -3551,6 +3551,15 @@ body.light-mode .cs-cta{background:#111;border-color:#111;color:#fff}
 @keyframes kma-in{from{opacity:0;transform:translateY(16px)}}@keyframes kma-pop{from{opacity:0;transform:scale(.6)}}
 @media(prefers-reduced-motion:reduce){#page-kfsmovieawards *{animation:none!important;transition:none!important}}
 /* kma v2: pick pill, winners, hero */
+.kma-stats{display:grid;gap:12px;margin:12px 0 32px}.kma-stats section{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:16px;min-width:0}
+.kma-stats h3{font-size:.95rem;margin-bottom:12px}
+.kma-tiles,.kma-charts{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));align-items:start}
+.kma-tiles{grid-template-columns:repeat(3,minmax(0,1fr))}.kma-tiles strong{display:block;font:2.4rem 'Anton',Impact}
+.kma-hbar{display:grid;grid-template-columns:minmax(0,9rem) 1fr auto;gap:8px;align-items:center;font-size:.75rem;margin:6px 0}
+.kma-hbar span,.kma-key span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.kma-hbar i{height:8px;background:var(--border);border-radius:8px}.kma-hbar u{display:block;height:100%;background:#c9a86a;border-radius:8px}
+.kma-pie{width:150px;aspect-ratio:1;border-radius:50%;margin:0 auto 14px;display:grid;place-items:center}.kma-pie span{width:88px;aspect-ratio:1;border-radius:50%;background:var(--card);display:grid;place-items:center;font:1.6rem 'Anton',Impact}
+.kma-key{display:grid;grid-template-columns:10px minmax(0,1fr) auto;gap:8px;align-items:center;font-size:.75rem;margin:4px 0}.kma-key i{height:10px;border-radius:3px}
+.kma-voters{max-height:420px;overflow:auto}.kma-voters details{border-bottom:1px solid var(--border);padding:10px 0;font-size:.85rem}.kma-voters summary{cursor:pointer;overflow-wrap:anywhere}
 .kma-bar{gap:8px;align-items:center}.kma-bar .kma-btn{flex:none}
 .kma-pick{flex:1;min-width:0;display:flex;align-items:center;gap:10px;padding-left:8px;text-align:left}
 .kma-pick img{width:32px;height:44px;border-radius:8px;object-fit:cover}.kma-pick div{min-width:0}
