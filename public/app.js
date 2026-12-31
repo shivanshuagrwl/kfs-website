@@ -392,6 +392,7 @@ function loadPageData(page) {
   else if (page==='donations') loadDonationsPage();
   else if (page==='credits') loadCreditsPage();
   else if (page==='aboutus') loadAboutUsPage();
+  else if (page==='kfsmovieawards') loadAwards();
 }
 
 // ── ABOUT US PAGE (KSAC / KIIT affiliation, deans & FIC) ────────────────────
@@ -5629,6 +5630,7 @@ async function checkRoute() {
   const path = window.location.pathname.replace(/^\//, '');
   if (!path || path === 'home') { navigate('home', false); return; }
   if (path === 'admin') { navigate('admin', false); return; }
+  if (path.toLowerCase() === 'kfsmovieawards') { navigate('kfsmovieawards', false); return; }
   if (path === 'credits') { navigate('credits', false); return; }
 
   const blogMatch  = path.match(/^blog\/(.+)/);
@@ -20359,4 +20361,95 @@ function closeComingSoon() {
   ov.setAttribute('aria-hidden', 'true');
   document.body.style.overflow = '';
   if (_csReturnFocus && _csReturnFocus.focus) _csReturnFocus.focus({ preventScroll: true });
+}
+
+// ── KFS MOVIE AWARDS ────────────────────────────────────────
+async function loadAwards(editing) {
+  const root = document.getElementById('kma');
+  const h = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.flat().filter(Boolean)); return e; };
+  const btn = (text, onclick, cls = '') => h('button', { type: 'button', className: 'kma-btn ' + cls, textContent: text, onclick });
+  const api = async (url, opt = {}) => {
+    if (!_csrfToken) _csrfToken = (await (await fetch('/api/csrf-token')).json()).csrf_token;
+    const headers = { 'X-CSRF-Token': _csrfToken, ...(adminToken && { Authorization: 'Bearer ' + adminToken }) };
+    if (opt.json) { headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(opt.json); }
+    const r = await fetch(url, { ...opt, headers, credentials: 'same-origin' }), d = await r.json().catch(() => ({}));
+    if (!r.ok) throw Error(d.error || 'Request failed');
+    return d;
+  };
+  const art = n => n.img ? h('img', { src: n.img, alt: '' }) : h('span', { className: 'kma-ph', textContent: (n.name || '?')[0] });
+  const label = (n, extra) => h('div', {}, h('b', { textContent: n.name }), h('small', { textContent: extra ?? n.sub ?? '' }));
+  const master = () => adminToken && currentAdminRole === 'master';
+  const show = (...kids) => root.replaceChildren(...kids.flat().filter(Boolean), master() && !editing ? btn('Manage awards', () => loadAwards(true)) : '');
+  const note = text => show(h('p', { className: 'kma-note', textContent: text }));
+
+  async function vote() {
+    const c = await api('/api/awards'), picks = {}, cats = c.categories.filter(k => k.nominees.length);
+    if (c.results) {
+      return show(cats.map(k => {
+        const v = n => c.results.t[n.id] || 0, sum = k.nominees.reduce((a, n) => a + v(n), 0), top = Math.max(...k.nominees.map(v));
+        return h('div', {}, h('h2', { textContent: k.name }), h('div', { className: 'kma-grid' }, [...k.nominees].sort((a, b) => v(b) - v(a)).map(n =>
+          h('article', { className: 'kma-card' + (top && v(n) === top ? ' on' : '') }, art(n), label(n, sum ? Math.round(v(n) / sum * 100) + '%' : 'No votes')))));
+      }));
+    }
+    if (c.voted) return note('Your ballot is in. Winners will be announced here.');
+    if (!c.open || !cats.length) return note(c.open ? 'Nominees are coming soon.' : c.end ? 'Voting has closed. Winners will be announced soon.' : 'Voting opens soon.');
+    // One category at a time, then a review screen
+    let i = 0;
+    const step = () => {
+      const done = i === cats.length, k = cats[i], n = Object.keys(picks).length;
+      const bar = h('div', { className: 'kma-progress' }, h('span', { style: `transform:scaleX(${i / cats.length})` }));
+      const next = done ? btn('Submit ballot', submit, 'solid') : btn(picks[k.id] ? 'Next' : 'Skip', () => { i++; step(); }, 'solid');
+      if (done) next.disabled = !n;
+      let body;
+      if (done) body = h('div', { className: 'kma-review' }, cats.map((cat, j) => h('button', { type: 'button', onclick: () => { i = j; step(); } },
+        h('small', { textContent: cat.name }), h('b', { textContent: cat.nominees.find(x => x.id === picks[cat.id])?.name || 'Skipped' }))));
+      else {
+        const cards = k.nominees.map(x => h('button', { type: 'button', className: 'kma-card' + (picks[k.id] === x.id ? ' on' : ''), ariaPressed: String(picks[k.id] === x.id) }, art(x), label(x)));
+        cards.forEach((el, j) => el.onclick = () => {
+          picks[k.id] = k.nominees[j].id;
+          cards.forEach(y => { y.classList.toggle('on', y === el); y.ariaPressed = String(y === el); });
+          next.textContent = 'Next';
+        });
+        body = h('div', { className: 'kma-grid' }, cards);
+      }
+      show(bar, h('div', { className: 'kma-step' }, h('small', { textContent: done ? n + ' of ' + cats.length + ' picked' : (i + 1) + ' / ' + cats.length }),
+        h('h2', { textContent: done ? 'Review your ballot' : k.name }), body),
+        h('div', { className: 'kma-bar' }, i ? btn('Back', () => { i--; step(); }) : h('span'), next));
+      root.scrollIntoView();
+    };
+    async function submit(e) {
+      if (!confirm('Submit your ballot? You can’t change it later.')) return;
+      e.target.disabled = true;
+      try { await api('/api/awards/vote', { method: 'POST', json: { picks } }); await vote(); }
+      catch (x) { alert(x.message); e.target.disabled = false; }
+    }
+    step();
+  }
+  async function manage() {
+    const c = await api("/api/admin/awards"), id = () => crypto.randomUUID().slice(0, 8);
+    const field = (o, key, placeholder) => h("input", { value: o[key] || "", placeholder, oninput: e => o[key] = e.target.value });
+    const save = async () => { try { await api("/api/admin/awards", { method: "PUT", json: c }); alert("Saved"); } catch (e) { alert(e.message); } };
+    const defaults = ["Best Picture", "Best Director", "Best Original Screenplay", "Best Adapted Screenplay", "Best International Film", "Best Animated Feature", "Best Documentary", "Best Lead Actor", "Best Lead Actress", "Best Supporting Actor", "Best Supporting Actress", "Best Score", "Best Anime", "Best Indie Film", "KFS Gem of the Year"];
+    const draw = () => {
+      const local = c.end ? new Date(Date.parse(c.end) - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 16) : "";
+      root.replaceChildren(h("h2", { textContent: "Awards admin · " + c.results.total + " ballots" }),
+        h("p", { textContent: "Voting ends" }), h("input", { type: "datetime-local", value: local, onchange: e => c.end = e.target.value ? new Date(e.target.value).toISOString() : null }),
+        h("label", { className: "kma-row" }, h("input", { type: "checkbox", checked: c.announced, style: "width:auto", onchange: e => c.announced = e.target.checked }), "Announce winners (public)"),
+        h("div", { className: "kma-row" }, btn("Add category", () => { c.categories.push({ id: id(), name: "", nominees: [] }); draw(); }),
+          !c.categories.length && btn("Load default categories", () => { c.categories = defaults.map(name => ({ id: id(), name, nominees: [] })); draw(); }), btn("Save all", save, "solid"), btn("Back to voting", () => loadAwards())),
+        ...c.categories.map((k, i) => h("div", { style: "margin-top:40px" },
+          h("div", { className: "kma-row" }, field(k, "name", "Category name"), btn("Add nominee", () => { k.nominees.push({ id: id() }); draw(); }),
+            btn("Delete category", () => { if (confirm("Delete category?")) { c.categories.splice(i, 1); draw(); } })),
+          h("div", { className: "kma-grid" }, k.nominees.map((n, j) => h("div", { className: "kma-card" }, art(n), h("div", {},
+            field(n, "name", "Name"), field(n, "sub", "Film / detail"), c.results.t[n.id] && h("small", { textContent: c.results.t[n.id] + " votes" }),
+            h("input", { type: "file", accept: "image/jpeg,image/png,image/webp", onchange: async e => {
+              const body = new FormData(); body.append("image", e.target.files[0]);
+              try { n.img = (await api("/api/admin/awards/image", { method: "POST", body })).url; draw(); } catch (x) { alert(x.message); }
+            } }),
+            btn("Remove", () => { k.nominees.splice(j, 1); draw(); }))))))));
+    };
+    draw();
+  }
+  
+  try { await (editing && master() ? manage() : vote()); } catch (e) { note(e.message); }
 }
