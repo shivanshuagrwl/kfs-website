@@ -2615,6 +2615,46 @@ app.use("/api/master", csrfProtect);
     if (error) throw error;
     res.json({ ok: true });
   }));
+  app.post("/api/admin/awards/excel", masterMiddleware, awardsUpload.single("file"), wrap(async (req, res) => {
+    const XLSX = require("xlsx"), wb = XLSX.read(req.file.buffer, { type: "buffer" });
+    const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: "" }).slice(0, 600);
+    const text = v => String(v).trim().slice(0, 200), out = [];
+    for (const r of rows) {
+      const row = { category: text(r.Category), name: text(r.Name), sub: text(r["Film / Director"]), img: "" };
+      const url = String(r["Image URL"]).trim();
+      if (!row.category || !row.name) continue;
+      // Cloudinary fetches the picture, so it is re-hosted on a CSP-allowed domain
+      if (url.startsWith("https://res.cloudinary.com/")) row.img = url;
+      else if (/^https:\/\//i.test(url)) {
+        try { row.img = (await cloudinary.uploader.upload(url, { folder: "kfs-media/awards" })).secure_url; }
+        catch { row.failed = true; }
+      }
+      out.push(row);
+    }
+    res.json({ rows: out });
+  }));
+  // Looks up a poster (or a person's photo) on Wikipedia and re-hosts it on Cloudinary
+  app.post("/api/admin/awards/poster", masterMiddleware, wrap(async (req, res) => {
+    const name = String(req.body.name || "").replace(/ season \d+.*$/i, "").slice(0, 120);
+    const headers = { "User-Agent": "KFSAwards/1.0 (https://kiitfilmsociety.in)" };
+    const q = new URLSearchParams({ action: "query", format: "json", generator: "search", gsrsearch: req.body.person ? name : name + " 2026 film",
+      gsrlimit: "3", prop: "pageimages", piprop: "thumbnail", pithumbsize: "600", pilicense: "any" });
+    const data = await (await fetch("https://en.wikipedia.org/w/api.php?" + q, { headers })).json();
+    const key = v => v.replace(/\(.*\)/g, "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+    const hit = Object.values(data.query?.pages || {}).sort((a, b) => a.index - b.index).find(p => p.thumbnail && key(p.title) === key(name));
+    if (!hit) return res.json({ url: "" });
+    const pic = await fetch(hit.thumbnail.source, { headers });
+    if (!pic.ok) return res.json({ url: "" });
+    const buf = await sharp(Buffer.from(await pic.arrayBuffer())).webp({ quality: 82 }).toBuffer();
+    cloudinary.uploader.upload_stream({ folder: "kfs-media/awards" }, (e, r) => res.json({ url: e ? "" : r.secure_url })).end(buf);
+  }));
+  app.delete("/api/admin/awards", masterMiddleware, wrap(async (req, res) => {
+    const votes = await supabase.from("awards_votes").delete().neq("device_id", "");
+    if (votes.error) throw votes.error;
+    const config = await supabase.from("awards_config").delete().eq("id", 1);
+    if (config.error) throw config.error;
+    res.json({ ok: true });
+  }));
   app.post("/api/admin/awards/image", masterMiddleware, awardsUpload.single("image"), wrap(async (req, res) => {
     const buf = await sharp(req.file.buffer).rotate().resize(800, 1000, { fit: "cover" }).webp({ quality: 82 }).toBuffer();
     cloudinary.uploader.upload_stream({ folder: "kfs-media/awards" }, (e, r) => e ? res.status(500).json({ error: "Upload failed" }) : res.json({ url: r.secure_url })).end(buf);
