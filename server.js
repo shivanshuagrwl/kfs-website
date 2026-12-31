@@ -1123,7 +1123,7 @@ app.use(helmet({
       ],
       fontSrc: ["'self'", "https://fonts.gstatic.com"],
       styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com", "https://accounts.google.com/gsi/style"],
-      mediaSrc: ["'self'", "https://res.cloudinary.com", "https://incompetech.com", "https://aux.incompetech.com"], // About Us video (Cloudinary) + Wrapped background music (incompetech.com, CC BY). Add the host here if admin sets a custom music_url.
+      mediaSrc: ["'self'", "https://*.supabase.co", "https://res.cloudinary.com", "https://incompetech.com", "https://aux.incompetech.com"], // About Us video (Cloudinary) + Wrapped background music (incompetech.com, CC BY). Add the host here if admin sets a custom music_url.
     },
   },
   crossOriginResourcePolicy: { policy: "cross-origin" },
@@ -2559,6 +2559,66 @@ function csrfProtectAdmin(req, res, next) {
 }
 app.use("/api/admin", csrfProtectAdmin);
 app.use("/api/master", csrfProtect);
+
+// ── BLOG VOTES, COMMENTS, REPORTS, MODERATION ──
+((db) => {
+  const limit = rateLimit({ windowMs: 60e3, max: 20, message: { error: "Slow down a little." } });
+  const who = (req, res) => {
+    let v = req.cookies?.kfs_voter;
+    if (!/^[a-f0-9]{32}$/.test(v || "")) {
+      v = crypto.randomBytes(16).toString("hex");
+      res.cookie("kfs_voter", v, { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", maxAge: 31536e6 });
+    }
+    return v;
+  };
+  const run = (fn) => (req, res) => fn(req, res).catch((e) => { console.error("blog-social", e.message); res.status(500).json({ error: "Something went wrong" }); });
+  const ok = async (q) => { const r = await q; if (r.error) throw r.error; return r; };
+  const live = async (id) => (await ok(db.from("blogs").select("id").eq("id", id).eq("published", true).is("deleted_at", null).maybeSingle())).data;
+  const tally = async (id, voter) => {
+    const count = async (v) => (await ok(db.from("blog_votes").select("*", { count: "exact", head: true }).eq("blog_id", id).eq("value", v))).count;
+    const mine = (await ok(db.from("blog_votes").select("value").eq("blog_id", id).eq("voter", voter).maybeSingle())).data;
+    return { likes: await count(1), mine: mine?.value || 0 };
+  };
+  app.get("/api/blogs/:id/social", run(async (req, res) => {
+    const voter = who(req, res), id = req.params.id;
+    const { data } = await ok(db.from("blog_comments").select("id,name,body,created_at").eq("blog_id", id).eq("hidden", false).order("created_at", { ascending: false }).limit(200));
+    res.set("Cache-Control", "no-store").json({ ...(await tally(id, voter)), comments: data, audio: `${process.env.SUPABASE_URL}/storage/v1/object/public/blog-audio/${encodeURIComponent(id)}/manifest.json` });
+  }));
+  app.post("/api/blogs/:id/vote", limit, csrfProtect, run(async (req, res) => {
+    const voter = who(req, res), id = req.params.id, value = Number(req.body.value);
+    if (![-1, 0, 1].includes(value) || !(await live(id))) return res.status(400).json({ error: "Invalid vote" });
+    await ok(value ? db.from("blog_votes").upsert({ blog_id: id, voter, value }) : db.from("blog_votes").delete().eq("blog_id", id).eq("voter", voter));
+    res.json(await tally(id, voter));
+  }));
+  app.post("/api/blogs/:id/comments", limit, csrfProtect, run(async (req, res) => {
+    const name = String(req.body.name || "").trim().slice(0, 40), body = String(req.body.body || "").trim().slice(0, 1000);
+    if (!name || !body || !(await live(req.params.id))) return res.status(400).json({ error: "Name and comment are required" });
+    await ok(db.from("blog_comments").insert({ blog_id: req.params.id, voter: who(req, res), name, body }));
+    res.json({ ok: true });
+  }));
+  app.post("/api/blog-comments/:cid/report", limit, csrfProtect, run(async (req, res) => {
+    const cid = req.params.cid;
+    await ok(db.from("blog_reports").upsert({ comment_id: cid, voter: who(req, res) }));
+    const { count } = await ok(db.from("blog_reports").select("*", { count: "exact", head: true }).eq("comment_id", cid));
+    if (count >= 3) await ok(db.from("blog_comments").update({ hidden: true }).eq("id", cid));
+    res.json({ ok: true });
+  }));
+  const admin = requireSection("blogs");
+  app.get("/api/admin/blog-comments", admin, run(async (req, res) => {
+    const { data } = await ok(db.from("blog_comments").select("id,name,body,hidden,created_at,blog_reports(voter)").order("created_at", { ascending: false }).limit(500));
+    res.json(data.filter((c) => c.hidden || c.blog_reports.length).map(({ blog_reports, ...c }) => ({ ...c, reports: blog_reports.length })));
+  }));
+  app.patch("/api/admin/blog-comments/:cid", admin, run(async (req, res) => {
+    const hidden = !!req.body.hidden;
+    await ok(db.from("blog_comments").update({ hidden }).eq("id", req.params.cid));
+    if (!hidden) await ok(db.from("blog_reports").delete().eq("comment_id", req.params.cid));
+    res.json({ ok: true });
+  }));
+  app.delete("/api/admin/blog-comments/:cid", admin, run(async (req, res) => {
+    await ok(db.from("blog_comments").delete().eq("id", req.params.cid));
+    res.json({ ok: true });
+  }));
+})(supabase);
 
 // ── KFS MOVIE AWARDS ──  Run once in Supabase SQL editor:
 //   create table awards_config (id int primary key, data jsonb not null);
