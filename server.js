@@ -2608,6 +2608,15 @@ app.use("/api/master", csrfProtect);
     res.json({ ok: true });
   }));
   app.get("/api/admin/awards", masterMiddleware, wrap(async (req, res) => res.json({ ...await load(), results: await tally() })));
+  app.get("/api/admin/awards/voters", masterMiddleware, wrap(async (req, res) => {
+    const voters = [];
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await supabase.from("awards_votes").select("picks,created_at").order("created_at", { ascending: false }).range(from, from + 999);
+      if (error) throw error;
+      voters.push(...data);
+      if (data.length < 1000) return res.json({ voters });
+    }
+  }));
   app.put("/api/admin/awards", masterMiddleware, wrap(async (req, res) => {
     const { categories, end, announced, resultsAt } = req.body;
     if (!Array.isArray(categories)) return res.status(400).json({ error: "Bad data" });
